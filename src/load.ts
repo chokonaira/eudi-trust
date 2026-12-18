@@ -83,7 +83,7 @@ export async function fetchText(url: string, fetchFn: FetchLike, timeoutMs: numb
   try {
     response = await fetchFn(parsed.toString(), { signal: AbortSignal.timeout(timeoutMs) });
   } catch (error) {
-    throw new TrustError('FETCH_FAILED', `Could not fetch ${url}.`, { cause: error });
+    throw new TrustError('FETCH_FAILED', `Could not fetch ${url}: ${describeFetchError(error, timeoutMs)}.`, { cause: error });
   }
   if (!response.ok) {
     throw new TrustError('FETCH_FAILED', `Fetching ${url} returned HTTP ${response.status}.`);
@@ -110,9 +110,21 @@ export async function fetchText(url: string, fetchFn: FetchLike, timeoutMs: numb
     }
   } catch (error) {
     if (error instanceof TrustError) throw error;
-    throw new TrustError('FETCH_FAILED', `Reading ${url} failed.`, { cause: error });
+    throw new TrustError('FETCH_FAILED', `Reading ${url} failed: ${describeFetchError(error, timeoutMs)}.`, { cause: error });
   }
   return new TextDecoder('utf-8', { fatal: false }).decode(Buffer.concat(chunks));
+}
+
+/** A short, readable reason for a failed request, such as a timeout or a refused connection. */
+function describeFetchError(error: unknown, timeoutMs: number): string {
+  if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+    return `no response within ${timeoutMs} ms`;
+  }
+  const cause = error instanceof Error ? (error.cause as { code?: unknown; message?: unknown } | undefined) : undefined;
+  if (cause && typeof cause.code === 'string') return cause.code;
+  if (cause && typeof cause.message === 'string' && cause.message) return cause.message;
+  if (error instanceof Error && error.message) return error.message;
+  return 'unknown network error';
 }
 
 async function inBatches<T, R>(items: readonly T[], size: number, run: (item: T) => Promise<R>): Promise<R[]> {

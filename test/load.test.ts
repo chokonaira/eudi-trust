@@ -155,8 +155,14 @@ describe('fetchText', () => {
       throw new TypeError('network down');
     };
     await expect(fetchText('https://x.test/a', failing, 1000, 100)).rejects.toBeInstanceOf(TrustError);
+    await expect(fetchText('https://x.test/a', failing, 1000, 100)).rejects.toThrow(/network down/);
+    const refused = async () => {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }) });
+    };
+    await expect(fetchText('https://x.test/a', refused, 1000, 100)).rejects.toThrow(/ECONNREFUSED/);
     const slow = (_url: string, init?: { signal?: AbortSignal }) =>
       new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason)));
     await expect(fetchText('https://x.test/a', slow, 20, 100)).rejects.toMatchObject({ code: 'FETCH_FAILED' });
+    await expect(fetchText('https://x.test/a', slow, 20, 100)).rejects.toThrow(/no response within 20 ms/);
   });
 });
