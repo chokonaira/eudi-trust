@@ -29,9 +29,10 @@ if (result.trusted) {
 }
 ```
 
-> **Status: preview (0.x).** The code is tested hard (see [Testing](#testing)), but it has not yet
-> been reviewed by an independent security auditor or run against production wallets. Read
-> [What is not covered yet](#what-is-not-covered-yet) before you rely on it.
+> **Status: preview (0.x).** The code is tested hard (see [Testing](#testing)) and went through an
+> internal security review in December 2026, whose every finding is fixed and pinned by a regression
+> test. It has not yet been audited by an independent security firm or run against production
+> wallets. Read [What is not covered yet](#what-is-not-covered-yet) before you rely on it.
 
 ## Why
 
@@ -57,9 +58,9 @@ check as a bank.
 npm install eudi-trust
 ```
 
-Node.js 22 or newer. Two runtime dependencies: [`xml-crypto`](https://github.com/node-saml/xml-crypto)
-for XML signatures and [`@xmldom/xmldom`](https://github.com/xmldom/xmldom) for parsing. Certificates
-use Node's built-in `crypto.X509Certificate`.
+Node.js 22 or newer. Two runtime dependencies: [`@xmldom/xmldom`](https://github.com/xmldom/xmldom)
+for parsing and [`xml-crypto`](https://github.com/node-saml/xml-crypto) for XML canonicalization. The
+signature checks themselves, and certificates, use Node's built-in `crypto`.
 
 ## How it works
 
@@ -85,9 +86,10 @@ your certificate chain ──path building, signatures, validity──▶ listed
 3. **National lists.** Each XML pointer names the certificates allowed to sign that country's list.
    Each list is fetched and verified against exactly those, and its territory must match the pointer.
    A country that fails is reported in `store.failures`; the others still load.
-4. **Your chain.** `verifyChain` walks from your certificate up to a certificate a matching trust
-   service lists, checking issuer names, signatures, CA flags and validity at the time you ask about,
-   and the service's status at that time (current status or its history).
+4. **Your chain.** `verifyChain` builds a path from your certificate up to a certificate that a
+   matching trust service lists, following [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280)
+   section 6.1, and checks the service's status at the time you ask about (its current status or
+   its history).
 
 ## API
 
@@ -105,9 +107,14 @@ your certificate chain ──path building, signatures, validity──▶ listed
 | `timeoutMs` | 30 000 | Timeout per request. |
 | `concurrency` | 6 | National lists fetched at once. |
 | `fetch` | global `fetch` | Your own fetch, for proxies, caching or tests. |
+| `previous` | none | The store from your last load. An older list (lower sequence number) is refused as `LIST_ROLLBACK` and the newer one is kept. |
 
 The LOTL must load, or the call rejects with a `TrustError`. National lists that fail are listed in
 `store.failures` with a `code` and a `message`.
+
+Lists change, so reload before `store.nextUpdate` (the earliest `NextUpdate` in the store) and pass
+the old store as `previous`. `store.expiredLists(at)` names the lists that are past their
+`NextUpdate`.
 
 ### `store.verifyChain(chain, options): Promise<ChainResult>`
 
@@ -120,11 +127,29 @@ any order. Returns `{ trusted: true, anchor, path }` or `{ trusted: false, code,
 | `serviceTypes` | any | Service type URIs, such as `SERVICE_TYPE.caQc`. |
 | `territories` | any | Countries to accept. |
 | `statuses` | `[SERVICE_STATUS.granted]` | Statuses that count as trusted. |
-| `maxDepth` | 8 | Most intermediates between your certificate and the listed one. |
+| `maxDepth` | 8 | Most intermediates between your certificate and the listed one, from 0 to 16. |
+| `checkAnchorValidity` | `true` | Require the listed certificate to be valid at `at`. Set `false` for the RFC 5280 trust-anchor model, where only its key and the service status count. |
+| `allowWeakCertificateSignatures` | `false` | Accept certificates signed with SHA-1 or MD5. |
 
-A link in the path counts only when the issuer name matches, the issuer's key verifies the
-signature, and the issuer is a CA ([RFC 5280](https://www.rfc-editor.org/rfc/rfc5280), 4.2.1.9 and
-6.1). Every certificate on the path must be valid at `at`.
+The path is accepted only when ([RFC 5280](https://www.rfc-editor.org/rfc/rfc5280) sections 4.2 and
+6.1):
+
+- it ends at a certificate a matching service lists: either your certificate itself, byte for byte,
+  or a listed CA certificate that signed the last certificate on the path;
+- every issuer's name matches, its key verifies the signature, it is a CA (`cA`) allowed to sign
+  certificates (`keyCertSign`), and the path stays within its `pathLenConstraint`;
+- every certificate on the path is valid at `at`, and so is the listed one unless
+  `checkAnchorValidity` is `false`;
+- no certificate below the listed one is signed with SHA-1 or MD5 or carries a critical extension
+  this library does not process. Name constraints and policy constraints are not processed, so a
+  critical one is refused rather than ignored.
+
+Intermediates may come in any order; path building tries every candidate within a fixed budget.
+`anchor` says which territory, provider, service, status and list (`listSequenceNumber`,
+`listNextUpdate`) the path ends at. When the result is not trusted, `code` is one of `CHAIN_EMPTY`,
+`TOO_MANY_CERTIFICATES`, `NO_CANDIDATES`, `CERT_NOT_VALID_AT_TIME`, `ANCHOR_NOT_VALID_AT_TIME`,
+`WEAK_SIGNATURE`, `UNSUPPORTED_CRITICAL_EXTENSION`, `PATH_LENGTH_EXCEEDED`, `NO_PATH` or
+`PATH_TOO_LONG`.
 
 ### Other exports
 
@@ -146,21 +171,38 @@ Every failure the library reports on purpose is a `TrustError` with a stable `co
 | `SIGNATURE_MISSING`, `SIGNATURE_SCOPE` | No signature, or one that does not cover exactly the whole document. |
 | `SIGNATURE_INVALID` | The document changed after signing, or the signature uses an algorithm that is not allowed. |
 | `SIGNATURE_UNTRUSTED` | The signature is not by any of the expected certificates. |
-| `LIST_INVALID`, `LIST_EXPIRED`, `LIST_MISMATCH` | Not a valid trusted list, past its `NextUpdate`, or a different territory from the pointer. |
+| `LIST_INVALID`, `LIST_EXPIRED`, `LIST_MISMATCH` | Not a valid trusted list, past its `NextUpdate`, or a different territory or type from what was expected. |
+| `LIST_ROLLBACK` | Older than the list loaded before (see `previous`). |
 | `FETCH_FAILED`, `CERTIFICATE_INVALID`, `OPTIONS_INVALID` | Network, certificate parsing or option problems. |
 
 ## Security model
 
 - **Signatures.** One enveloped [XML signature](https://www.w3.org/TR/xmldsig-core1/) per list, a
-  direct child of the root, with a reference that covers the whole document. Anything else is
-  refused, which blocks signature-wrapping attacks. The key comes only from the certificates you or
-  the LOTL supply, never from the document's own `KeyInfo`. Later steps read only the signed content.
-- **Algorithms.** RSA (PKCS#1 v1.5 and PSS) and ECDSA ([RFC 6931](https://www.rfc-editor.org/rfc/rfc6931))
-  with SHA-256, SHA-384 or SHA-512. SHA-1 is refused unless you allow it.
-- **XML.** No DOCTYPE or entity declarations, a size limit on every document and every download,
-  and parser errors are fatal.
-- **Network.** Only `http` and `https`, with timeouts. Plain `http` is acceptable for lists because
-  every list is signature-checked; integrity does not depend on the transport.
+  direct child of the root. The signature value over `SignedInfo` is checked against the expected
+  certificates first, so unsigned input never reaches reference processing. Exactly one reference
+  must cover the root; any other must point inside the signature itself (such as XAdES
+  `SignedProperties`), and Ids must be unique. This blocks signature-wrapping attacks. The key comes
+  only from the certificates you or the LOTL supply, never from the document's own `KeyInfo`, and
+  its type must match the algorithm. Later steps read only the signed content.
+- **Algorithms.** RSA PKCS#1 v1.5, RSA-PSS and ECDSA
+  ([RFC 6931](https://www.rfc-editor.org/rfc/rfc6931)) with SHA-256, SHA-384 or SHA-512, and the
+  same digests. SHA-1 is refused unless you allow it. References may use only the enveloped
+  signature transform and Canonical XML 1.0 or Exclusive Canonical XML 1.0; anything else, such as
+  XPath or XSLT transforms or Canonical XML 1.1, is refused.
+- **XML.** No DOCTYPE or entity declarations, at most 100 levels of nesting, a size limit on every
+  document and every download, and every parser error or warning is fatal.
+- **Time.** Every check takes time linear in the size of its input, and path building stops after
+  32 certificates or 2,000 candidate issuers, so hostile input cannot tie up your server.
+- **Network.** Only `http` and `https`, also for redirects (at most five), with timeouts. Signatures
+  protect a list's integrity over plain `http`, but not its freshness: someone in the middle could
+  replay an older, validly signed list until its `NextUpdate`. Prefer `https`, and pass `previous`
+  when you reload. The addresses of national lists come from the signed LOTL; if your server can
+  reach internal services, pass a `fetch` that refuses private addresses.
+- **Qualified status.** A service listed as `CA/QC` and `granted` is what `verifyChain` checks. The
+  qualification extensions of a service (ETSI TS 119 612 clause 5.5.9 and the rules of
+  [ETSI TS 119 615](https://www.etsi.org/deliver/etsi_ts/119600_119699/119615/)) are not evaluated,
+  so a trusted result does not by itself mean that a certificate is qualified. Each service's
+  `additionalInformation` lists its AdditionalServiceInformation URIs.
 
 Report a vulnerability privately, as described in [SECURITY.md](SECURITY.md).
 
@@ -180,7 +222,9 @@ Be clear about these before you rely on the library:
   2025). This version reads [ETSI TS 119 612](https://www.etsi.org/deliver/etsi_ts/119600_119699/119612/)
   trusted lists, which cover qualified trust service providers, including providers of qualified
   electronic attestations of attributes. TS 119 602 support is the next milestone.
-- **Production wallets.** It has been run against the live EU trusted lists (daily, see
+- **Name constraints, certificate policies and qualifications** are not processed (see
+  [Security model](#security-model)).
+- **Production wallets.** It runs against the live EU trusted lists every day (see
   [Testing](#testing)), not yet against credentials from production wallets.
 
 ## Testing
@@ -194,8 +238,14 @@ Be clear about these before you rely on the library:
 - Property-based tests with [fast-check](https://fast-check.dev) generate hundreds of arbitrary
   documents, insertions and byte strings, with the same requirements; a failure prints the seed and
   the smallest failing input.
+- Regression tests reproduce every finding of the December 2026 security review: CPU exhaustion
+  through stuffed or deeply nested documents, a certificate that copies a listed key, expired and
+  end-entity anchors, `pathLenConstraint`, unknown critical extensions, SHA-1 certificates,
+  cross-certificates, replayed lists, unsafe redirects and more.
 - A [daily workflow](.github/workflows/live.yml) loads the real EU LOTL and every national list it
-  points to, and fails if the lists can no longer be read or verified.
+  points to. It fails when a downloaded list cannot be read or verified, when more than eight
+  national servers cannot be reached, or when the chain checker does not confirm every CA/QC
+  certificate the lists publish that is valid that day.
 
 ```sh
 npm test               # unit, fuzz and property tests

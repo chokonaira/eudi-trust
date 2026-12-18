@@ -11,6 +11,16 @@ First preview.
   verifying each XML signature along the chain.
 - Check certificate chains against listed trust services, with service history, status, type and
   territory filters.
-- Hardened XML signature checks: one enveloped signature over the whole document, keys only from
-  expected certificates, no SHA-1 by default, ECDSA support.
-- Safe XML parsing and downloads: no DOCTYPE, size limits, timeouts.
+- XML signature checks built for hostile input: the signature value is checked before any
+  reference, references are checked in linear time with a fixed set of transforms, one enveloped
+  signature must cover the whole document, keys come only from expected certificates and must match
+  the algorithm, no SHA-1 by default; RSA PKCS#1 v1.5, RSA-PSS and ECDSA with SHA-256, SHA-384 and
+  SHA-512.
+- Path building per RFC 5280: byte-identical trust anchors, CA and keyCertSign checks,
+  pathLenConstraint, validity of every certificate including the anchor (can be switched off),
+  refusal of SHA-1 and MD5 certificate signatures and of unknown critical extensions, backtracking
+  within a fixed budget.
+- Rollback protection with `previous`, `store.nextUpdate` and `store.expiredLists()`.
+- Safe XML parsing and downloads: no DOCTYPE, at most 100 levels of nesting, parser warnings are
+  errors, size limits, timeouts, at most five http(s) redirects.
+- Every finding of the December 2026 security review fixed, each with a regression test.
