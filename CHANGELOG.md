@@ -3,7 +3,7 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/);
 during 0.x, minor versions may change the API.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-18)
 
 First preview.
 
