@@ -76,7 +76,7 @@
     "publint": "^0.3.25",
     "reflect-metadata": "^0.2.2",
     "tsup": "^9.0.0",
-    "typescript": "^5.9.3",
+    "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }
 }
