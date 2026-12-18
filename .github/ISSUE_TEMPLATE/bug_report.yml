@@ -1,0 +1,26 @@
+name: Bug report
+description: Something is accepted that should be refused, refused that should be accepted, or crashes.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Security problems go through SECURITY.md, not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: Code, and a minimal list or certificate chain if you can share one.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: eudi-trust and Node.js versions
+    validations:
+      required: true

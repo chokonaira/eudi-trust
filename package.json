@@ -1,0 +1,82 @@
+{
+  "name": "eudi-trust",
+  "version": "0.1.0",
+  "description": "Check EU trusted lists (ETSI TS 119 612) and certificate chains for relying parties of the EU Digital Identity Wallet. TypeScript, no server, Apache-2.0.",
+  "keywords": [
+    "eudi",
+    "eudi-wallet",
+    "eidas",
+    "eidas2",
+    "trusted-list",
+    "lotl",
+    "etsi-119-612",
+    "xmldsig",
+    "x509",
+    "relying-party",
+    "digital-identity",
+    "openid4vp"
+  ],
+  "homepage": "https://github.com/chokonaira/eudi-trust#readme",
+  "bugs": {
+    "url": "https://github.com/chokonaira/eudi-trust/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chokonaira/eudi-trust.git"
+  },
+  "license": "Apache-2.0",
+  "author": "Chuka Henry (https://chuka.io)",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc -p .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "test:live": "vitest run --config vitest.live.config.ts",
+    "check": "npm run typecheck && npm run test && npm run build && npm run check:package",
+    "check:package": "publint && attw --pack . --profile node16",
+    "prepublishOnly": "npm run check"
+  },
+  "dependencies": {
+    "@xmldom/xmldom": "^0.9.12",
+    "xml-crypto": "^6.4.0"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.6",
+    "@peculiar/x509": "^3.1.0",
+    "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
+    "publint": "^0.3.25",
+    "reflect-metadata": "^0.2.2",
+    "tsup": "^9.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,248 @@
+# eudi-trust
+
+[![CI](https://github.com/chokonaira/eudi-trust/actions/workflows/ci.yml/badge.svg)](https://github.com/chokonaira/eudi-trust/actions/workflows/ci.yml)
+[![EU lists](https://github.com/chokonaira/eudi-trust/actions/workflows/live.yml/badge.svg)](https://github.com/chokonaira/eudi-trust/actions/workflows/live.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
+Check EU trusted lists and certificate chains in TypeScript, for services that accept the
+[EU Digital Identity Wallet](https://ec.europa.eu/digital-building-blocks/sites/display/EUDIGITALIDENTITYWALLET).
+
+```ts
+import { loadTrustedLists, SERVICE_TYPE } from 'eudi-trust';
+
+const store = await loadTrustedLists({ lotlSigners: OFFICIAL_LOTL_CERTIFICATES });
+
+const result = await store.verifyChain([issuerCertificate, ...intermediates], {
+  serviceTypes: [SERVICE_TYPE.caQc],
+});
+
+if (result.trusted) {
+  console.log(`Issued under ${result.anchor.providerName} (${result.anchor.territory})`);
+} else {
+  console.log(`Not trusted: ${result.reason}`);
+}
+```
+
+> **Status: preview (0.x).** The code is tested hard (see [Testing](#testing)), but it has not yet
+> been reviewed by an independent security auditor or run against production wallets. Read
+> [What is not covered yet](#what-is-not-covered-yet) before you rely on it.
+
+## Why
+
+From 24 December 2026 every EU country must offer its residents an EU Digital Identity Wallet, and
+from 24 December 2027 private services that must use strong user authentication (banks, telecoms,
+energy, health and others) must accept it
+([Regulation (EU) 2024/1183](https://eur-lex.europa.eu/eli/reg/2024/1183/oj), Articles 5a and 5f).
+
+Every service that checks a credential has to answer one question first: **is the issuer of this
+credential someone the EU trust framework says I can trust?** The answer lives in signed XML files,
+the EU *trusted lists*: one list of lists published by the European Commission, pointing to one
+list per country. Reading them correctly means verifying XML signatures, following the chain from
+the EU list to each national list, reading service histories, and building certificate paths.
+
+Large vendors and the Commission's own Java library ([DSS](https://ec.europa.eu/digital-building-blocks/sites/display/DIGITAL/Digital+Signature+Service+-++DSS))
+do this. `eudi-trust` does it for the JavaScript and TypeScript world in a small, dependency-light
+package with no server to run, so a small shop, a club or a public-interest site can make the same
+check as a bank.
+
+## Install
+
+```sh
+npm install eudi-trust
+```
+
+Node.js 20 or newer. Two runtime dependencies: [`xml-crypto`](https://github.com/node-saml/xml-crypto)
+for XML signatures and [`@xmldom/xmldom`](https://github.com/xmldom/xmldom) for parsing. Certificates
+use Node's built-in `crypto.X509Certificate`.
+
+## How it works
+
+```
+OJEU notice ──▶ LOTL signer certificates (you supply them)
+                   │ verify
+                   ▼
+            EU List of Trusted Lists ──points to, with signer certs──▶ national trusted list (DE, FR, …)
+                                                                          │ verify against those certs
+                                                                          ▼
+                                     trust services: type, status, history, certificates
+                                                                          │
+your certificate chain ──path building, signatures, validity──▶ listed certificate ─▶ trusted / not trusted
+```
+
+1. **Where trust starts.** You pass the certificates allowed to sign the EU List of Trusted Lists
+   (LOTL). The Commission publishes them in the annex of its Official Journal notice *Information
+   related to data on Member States' trusted lists*; the most recent update, in April 2026, also
+   reset the pivot LOTL chain ([pivot LOTL explanation](https://ec.europa.eu/tools/lotl/pivot-lotl-explanation.html)).
+   Never take them from the LOTL itself: a forged LOTL would name its own signer.
+2. **The EU list.** `loadTrustedLists` fetches the LOTL, verifies its signature against your
+   certificates, checks it is not past its `NextUpdate`, and reads its pointers.
+3. **National lists.** Each XML pointer names the certificates allowed to sign that country's list.
+   Each list is fetched and verified against exactly those, and its territory must match the pointer.
+   A country that fails is reported in `store.failures`; the others still load.
+4. **Your chain.** `verifyChain` walks from your certificate up to a certificate a matching trust
+   service lists, checking issuer names, signatures, CA flags and validity at the time you ask about,
+   and the service's status at that time (current status or its history).
+
+## API
+
+### `loadTrustedLists(options): Promise<TrustStore>`
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `lotlSigners` | required | Certificates allowed to sign the LOTL (PEM, base64 DER, DER bytes or `X509Certificate`). |
+| `lotlUrl` | `https://ec.europa.eu/tools/lotl/eu-lotl.xml` | Where to fetch the LOTL. |
+| `territories` | all | Load only these countries, such as `['DE', 'FR']`. |
+| `now` | current time | The time used to decide whether a list is out of date. |
+| `acceptExpired` | `false` | Accept lists past their `NextUpdate`. |
+| `allowSha1` | `false` | Accept SHA-1 signatures and digests. |
+| `maxBytes` | 32 MiB | Largest list accepted. |
+| `timeoutMs` | 30 000 | Timeout per request. |
+| `concurrency` | 6 | National lists fetched at once. |
+| `fetch` | global `fetch` | Your own fetch, for proxies, caching or tests. |
+
+The LOTL must load, or the call rejects with a `TrustError`. National lists that fail are listed in
+`store.failures` with a `code` and a `message`.
+
+### `store.verifyChain(chain, options): Promise<ChainResult>`
+
+`chain` starts with the certificate to check; any further certificates are possible intermediates, in
+any order. Returns `{ trusted: true, anchor, path }` or `{ trusted: false, code, reason }`.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `at` | now | The moment the question is about, such as a signing time. |
+| `serviceTypes` | any | Service type URIs, such as `SERVICE_TYPE.caQc`. |
+| `territories` | any | Countries to accept. |
+| `statuses` | `[SERVICE_STATUS.granted]` | Statuses that count as trusted. |
+| `maxDepth` | 8 | Most intermediates between your certificate and the listed one. |
+
+A link in the path counts only when the issuer name matches, the issuer's key verifies the
+signature, and the issuer is a CA ([RFC 5280](https://www.rfc-editor.org/rfc/rfc5280), 4.2.1.9 and
+6.1). Every certificate on the path must be valid at `at`.
+
+### Other exports
+
+- `store.services(filter)`: the services whose status at a time matches a filter.
+- `verifyTrustedList(xml, signers, options)`: verify and read one list you fetched yourself.
+- `parseTrustedList(xml, maxBytes)`: read a list whose signature you already verified.
+- `verifyEnvelopedSignature(xml, signers, options)`: the signature check on its own; returns the
+  signed content.
+- `stateAt(service, at)`: a service's state at a moment, from its history.
+- Constants: `EU_LOTL_URL`, `SERVICE_TYPE`, `SERVICE_STATUS`, `LIST_TYPE`, `TSL_MIME_TYPE`.
+
+### Errors
+
+Every failure the library reports on purpose is a `TrustError` with a stable `code`:
+
+| Code | Meaning |
+| --- | --- |
+| `XML_INVALID`, `XML_FORBIDDEN`, `XML_TOO_LARGE` | Not well-formed XML, a DOCTYPE or entity declaration, or over the size limit. |
+| `SIGNATURE_MISSING`, `SIGNATURE_SCOPE` | No signature, or one that does not cover exactly the whole document. |
+| `SIGNATURE_INVALID` | The document changed after signing, or the signature uses an algorithm that is not allowed. |
+| `SIGNATURE_UNTRUSTED` | The signature is not by any of the expected certificates. |
+| `LIST_INVALID`, `LIST_EXPIRED`, `LIST_MISMATCH` | Not a valid trusted list, past its `NextUpdate`, or a different territory from the pointer. |
+| `FETCH_FAILED`, `CERTIFICATE_INVALID`, `OPTIONS_INVALID` | Network, certificate parsing or option problems. |
+
+## Security model
+
+- **Signatures.** One enveloped [XML signature](https://www.w3.org/TR/xmldsig-core1/) per list, a
+  direct child of the root, with a reference that covers the whole document. Anything else is
+  refused, which blocks signature-wrapping attacks. The key comes only from the certificates you or
+  the LOTL supply, never from the document's own `KeyInfo`. Later steps read only the signed content.
+- **Algorithms.** RSA (PKCS#1 v1.5 and PSS) and ECDSA ([RFC 6931](https://www.rfc-editor.org/rfc/rfc6931))
+  with SHA-256, SHA-384 or SHA-512. SHA-1 is refused unless you allow it.
+- **XML.** No DOCTYPE or entity declarations, a size limit on every document and every download,
+  and parser errors are fatal.
+- **Network.** Only `http` and `https`, with timeouts. Plain `http` is acceptable for lists because
+  every list is signature-checked; integrity does not depend on the transport.
+
+Report a vulnerability privately, as described in [SECURITY.md](SECURITY.md).
+
+## What is not covered yet
+
+Be clear about these before you rely on the library:
+
+- **Revocation** of the certificates on your chain (CRL, OCSP, status lists) is not checked.
+- **XAdES qualifying properties** on list signatures (signing time, signing certificate reference,
+  [ETSI EN 319 132](https://www.etsi.org/deliver/etsi_en/319100_319199/31913201/)) are not checked;
+  the XML signature itself is.
+- **Pivot LOTLs.** You supply the current LOTL signer certificates. Following the pivot chain from an
+  older set ([explanation](https://ec.europa.eu/tools/lotl/pivot-lotl-explanation.html)) is not done.
+- **EUDI-specific lists.** PID providers, wallet providers and access certificate authorities are
+  published as *Lists of Trusted Entities* under
+  [ETSI TS 119 602](https://www.etsi.org/deliver/etsi_ts/119600_119699/119602/) (v1.1.1, November
+  2025). This version reads [ETSI TS 119 612](https://www.etsi.org/deliver/etsi_ts/119600_119699/119612/)
+  trusted lists, which cover qualified trust service providers, including providers of qualified
+  electronic attestations of attributes. TS 119 602 support is the next milestone.
+- **Production wallets.** It has been run against the live EU trusted lists (daily, see
+  [Testing](#testing)), not yet against credentials from production wallets.
+
+## Testing
+
+- Unit tests build real certificates and signed lists, then attack them: changed content, wrong
+  signers, a signer certificate planted in `KeyInfo`, signature wrapping, partial references,
+  SHA-1, DOCTYPE and entity tricks, oversized input, look-alike issuers with the right name and the
+  wrong key, non-CA intermediates, expired certificates, withdrawn services and service history.
+- Fuzz tests feed hundreds of random mutations of a signed list and random certificate bytes, and
+  require that nothing but a `TrustError` ever escapes and that no changed list is ever accepted.
+- A [daily workflow](.github/workflows/live.yml) loads the real EU LOTL and every national list it
+  points to, and fails if the lists can no longer be read or verified.
+
+```sh
+npm test               # unit and fuzz tests
+npm run test:coverage  # with coverage
+npm run test:live      # against the live EU lists (needs network)
+npm run check          # type check, tests, build and package checks
+```
+
+## Standards and references
+
+| Topic | Reference |
+| --- | --- |
+| EU Digital Identity framework | [Regulation (EU) 2024/1183 (eIDAS 2.0)](https://eur-lex.europa.eu/eli/reg/2024/1183/oj), amending [Regulation (EU) No 910/2014](https://eur-lex.europa.eu/eli/reg/2014/910/oj) |
+| Trusted list format required in the EU | [Commission Implementing Decision (EU) 2015/1505](https://eur-lex.europa.eu/eli/dec_impl/2015/1505/oj), updated to ETSI TS 119 612 v2.4.1 by [Implementing Decision (EU) 2025/2164](https://eur-lex.europa.eu/eli/dec_impl/2025/2164/oj) |
+| Trusted lists | [ETSI TS 119 612](https://www.etsi.org/deliver/etsi_ts/119600_119699/119612/) |
+| Lists of trusted entities (EUDI roles) | [ETSI TS 119 602](https://www.etsi.org/deliver/etsi_ts/119600_119699/119602/) |
+| LOTL signer changes | [Pivot LOTL explanation](https://ec.europa.eu/tools/lotl/pivot-lotl-explanation.html), [EU LOTL](https://ec.europa.eu/tools/lotl/eu-lotl.xml) |
+| XML signatures | [W3C XML Signature 1.1](https://www.w3.org/TR/xmldsig-core1/), [Exclusive XML Canonicalization](https://www.w3.org/TR/xml-exc-c14n/), [RFC 6931](https://www.rfc-editor.org/rfc/rfc6931) |
+| XAdES | [ETSI EN 319 132](https://www.etsi.org/deliver/etsi_en/319100_319199/31913201/) |
+| Certificates and paths | [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280) |
+| EUDI Wallet architecture | [Architecture and Reference Framework](https://github.com/eu-digital-identity-wallet/eudi-doc-architecture-and-reference-framework) |
+| EUDI reference implementation | [Documentation](https://docs.eudi.dev), [roadmap](https://github.com/eu-digital-identity-wallet/eudi-wallet-reference-implementation-roadmap), [conformance](https://conformance.eudi.dev) |
+| Presentation protocol | [OpenID for Verifiable Presentations 1.0](https://openid.net/specs/openid-4-verifiable-presentations-1_0.html) |
+
+## Related projects
+
+- [DSS](https://ec.europa.eu/digital-building-blocks/sites/display/DIGITAL/Digital+Signature+Service+-++DSS),
+  the European Commission's Java library for signatures and trusted lists.
+- [eudi-lib-kmp-etsi-1196x2](https://github.com/eu-digital-identity-wallet/eudi-lib-kmp-etsi-1196x2),
+  the EUDI Wallet reference implementation's Kotlin library for verifying certificate chains with
+  TS 119 602 and TS 119 612 lists. `eudi-trust` does the same job for JavaScript and TypeScript.
+- [OpenWallet Foundation](https://github.com/openwallet-foundation) TypeScript libraries for SD-JWT,
+  OpenID4VC and DCQL, which handle credential formats and protocols; `eudi-trust` handles the trust
+  decision that sits under them.
+
+## Roadmap
+
+1. ETSI TS 119 602 Lists of Trusted Entities (JSON in JWS, and XML), for PID providers, wallet
+   providers and access certificate authorities.
+2. Revocation: status lists, OCSP and CRL.
+3. Pivot LOTL support and XAdES qualifying properties.
+4. Adapters for the OpenWallet Foundation libraries, and a test trust setup for developers.
+5. An independent security review before 1.0.
+
+## Contributing
+
+Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). Questions go to
+[GitHub Discussions](https://github.com/chokonaira/eudi-trust/discussions). This project is
+maintained in spare time: there is no support agreement, and answers can take a few days.
+
+## Origin
+
+The trust-list and certificate code started in WalletGate, an EUDI Wallet verification service its
+author began building in September 2025 ([its public SDK](https://github.com/walletgate/eudi-sdk)).
+When the service closed, the reusable parts were rewritten and released here.
+
+## License
+
+[Apache License 2.0](LICENSE). Copyright 2025-2026 Chuka Henry.

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/chokonaira/eudi-trust/discussions
+    about: Ask and discuss here.
+  - name: Report a vulnerability
+    url: https://github.com/chokonaira/eudi-trust/security/advisories/new
+    about: Privately, please.
