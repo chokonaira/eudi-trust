@@ -9,6 +9,8 @@
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/chokonaira/eudi-trust/badge)](https://scorecard.dev/viewer/?uri=github.com/chokonaira/eudi-trust)
 [![Socket](https://socket.dev/api/badge/npm/package/eudi-trust)](https://socket.dev/npm/package/eudi-trust)
 
+[![eudi-trust on npm](https://nodei.co/npm/eudi-trust.png?downloads=true&stars=true)](https://www.npmjs.com/package/eudi-trust)
+
 Check EU trusted lists and certificate chains in TypeScript, for services that accept the
 [EU Digital Identity Wallet](https://ec.europa.eu/digital-building-blocks/sites/display/EUDIGITALIDENTITYWALLET).
 
@@ -55,8 +57,6 @@ package with no server to run, so a small shop, a club or a public-interest site
 check as a bank.
 
 ## Install
-
-[![eudi-trust on npm](https://nodei.co/npm/eudi-trust.png?downloads=true&stars=true)](https://www.npmjs.com/package/eudi-trust)
 
 ```sh
 npm install eudi-trust
