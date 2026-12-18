@@ -12,3 +12,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  - package-ecosystem: npm
+    directory: /playground
+    schedule:
+      interval: weekly
+    groups:
+      playground:
+        patterns: ['*']

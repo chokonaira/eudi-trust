@@ -1,0 +1,30 @@
+name: Playground
+
+on:
+  push:
+    branches: [main]
+    paths: ['playground/**', '.github/workflows/playground.yml']
+  pull_request:
+    paths: ['playground/**', '.github/workflows/playground.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Playground
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: playground
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: playground/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
