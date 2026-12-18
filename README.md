@@ -2,7 +2,13 @@
 
 [![CI](https://github.com/chokonaira/eudi-trust/actions/workflows/ci.yml/badge.svg)](https://github.com/chokonaira/eudi-trust/actions/workflows/ci.yml)
 [![EU lists](https://github.com/chokonaira/eudi-trust/actions/workflows/live.yml/badge.svg)](https://github.com/chokonaira/eudi-trust/actions/workflows/live.yml)
+[![codecov](https://codecov.io/gh/chokonaira/eudi-trust/graph/badge.svg)](https://codecov.io/gh/chokonaira/eudi-trust)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
+[![npm](https://img.shields.io/npm/v/eudi-trust)](https://www.npmjs.com/package/eudi-trust)
+[![Node.js](https://img.shields.io/node/v/eudi-trust)](package.json)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/chokonaira/eudi-trust/badge)](https://scorecard.dev/viewer/?uri=github.com/chokonaira/eudi-trust)
+[![Socket](https://socket.dev/api/badge/npm/package/eudi-trust)](https://socket.dev/npm/package/eudi-trust)
 
 Check EU trusted lists and certificate chains in TypeScript, for services that accept the
 [EU Digital Identity Wallet](https://ec.europa.eu/digital-building-blocks/sites/display/EUDIGITALIDENTITYWALLET).
@@ -185,11 +191,14 @@ Be clear about these before you rely on the library:
   wrong key, non-CA intermediates, expired certificates, withdrawn services and service history.
 - Fuzz tests feed hundreds of random mutations of a signed list and random certificate bytes, and
   require that nothing but a `TrustError` ever escapes and that no changed list is ever accepted.
+- Property-based tests with [fast-check](https://fast-check.dev) generate hundreds of arbitrary
+  documents, insertions and byte strings, with the same requirements; a failure prints the seed and
+  the smallest failing input.
 - A [daily workflow](.github/workflows/live.yml) loads the real EU LOTL and every national list it
   points to, and fails if the lists can no longer be read or verified.
 
 ```sh
-npm test               # unit and fuzz tests
+npm test               # unit, fuzz and property tests
 npm run test:coverage  # with coverage
 npm run test:live      # against the live EU lists (needs network)
 npm run check          # type check, tests, build and package checks
