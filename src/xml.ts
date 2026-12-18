@@ -65,7 +65,10 @@ export function parseXml(input: string, maxBytes: number): Document {
   let doc: Document;
   try {
     doc = new DOMParser({
-      onError: (_level, message) => {
+      onError: (level, message) => {
+        // A replacement character (U+FFFD) is legal XML text; xmldom only warns that the source
+        // encoding may have been wrong. Every other warning means malformed markup.
+        if (level === 'warning' && message.startsWith('Unicode replacement character')) return;
         problems.push(message);
       },
     }).parseFromString(xml, 'application/xml');

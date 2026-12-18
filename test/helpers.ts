@@ -52,6 +52,8 @@ export async function identity(options: {
   keys?: CryptoKeyPair;
   /** The hash the issuer signs with. Default SHA-256. */
   hash?: 'SHA-1' | 'SHA-256';
+  /** Write this issuer name instead of the issuer's subject (still signed by `issuer`). */
+  issuerName?: string;
 }): Promise<Identity> {
   const kind = options.kind ?? 'ec';
   const keys = options.keys ?? ((await webcrypto.subtle.generateKey(KEY_PARAMS[kind], true, ['sign', 'verify'])) as CryptoKeyPair);
@@ -61,7 +63,7 @@ export async function identity(options: {
   const generated = await x509.X509CertificateGenerator.create({
     serialNumber: (serial++).toString(16).padStart(2, '0'),
     subject: options.subject,
-    issuer: issuer ? issuer.generated.subject : options.subject,
+    issuer: options.issuerName ?? (issuer ? issuer.generated.subject : options.subject),
     notBefore: options.notBefore ?? new Date(NOW.getTime() - 365 * DAY),
     notAfter: options.notAfter ?? new Date(NOW.getTime() + 365 * DAY),
     signingAlgorithm: options.hash ? { ...signing, hash: options.hash } : signing,

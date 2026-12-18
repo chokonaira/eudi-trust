@@ -86,7 +86,8 @@ const SHA1_DIGEST = 'http://www.w3.org/2000/09/xmldsig#sha1';
 const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
 
 /** Canonicalization methods accepted for SignedInfo (W3C XML-DSig 1.1 section 6.5). */
-const SIGNED_INFO_CANONICALIZATION: Record<string, new () => { process(node: unknown, options: unknown): unknown }> = {
+type Canonicalizer = new () => { process(node: unknown, options: unknown): unknown };
+const SIGNED_INFO_CANONICALIZATION: Record<string, Canonicalizer> = {
   'http://www.w3.org/TR/2001/REC-xml-c14n-20010315': C14nCanonicalization,
   'http://www.w3.org/TR/2001/REC-xml-c14n-20010315#WithComments': C14nCanonicalizationWithComments,
   'http://www.w3.org/2001/10/xml-exc-c14n#': ExclusiveCanonicalization,
@@ -111,6 +112,123 @@ export function signedXml(publicCert: string | undefined, allowSha1: boolean): S
     delete (sx.HashAlgorithms as Record<string, unknown>)[SHA1_DIGEST];
   }
   return sx;
+}
+
+/** Look up a URI in a table without ever reaching Object.prototype ("constructor", "toString"). */
+function lookup<T>(table: Record<string, T>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
+/** Limits that keep hostile input from making canonicalization expensive. */
+const MAX_NAMESPACES_IN_SCOPE = 64;
+const MAX_PREFIX_LIST = 16;
+const MAX_SIGNED_INFO_ELEMENTS = 128;
+const MAX_SIGNED_INFO_REFERENCES = 8;
+const MAX_SIGNED_INFO_OUTPUT = 256 * 1024;
+const ESCAPED = /[&<>"\r\n\t]/g;
+const NOT_XML_CHARACTERS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+function escapedLength(value: string): number {
+  return value.length + 5 * (value.match(ESCAPED)?.length ?? 0);
+}
+
+/**
+ * Refuse content whose canonical form could be far larger than the content itself, before
+ * canonicalizing it. Canonicalization repeats namespace declarations: Exclusive XML
+ * Canonicalization writes a declaration on every element that uses its prefix when no output
+ * ancestor wrote it, and Canonical XML writes every inherited one on the first element. This
+ * walk adds those costs up in one pass and limits the namespaces in scope, so a small hostile
+ * document cannot make the canonicalizer build gigabytes of output.
+ */
+function checkCanonicalCost(
+  target: XmlNode,
+  inherited: ReadonlyArray<{ prefix: string; namespaceURI: string }>,
+  exclusive: boolean,
+  limit: number,
+): void {
+  const initial = new Map(inherited.map((ns) => [ns.prefix, ns.namespaceURI] as const));
+  let total = exclusive ? 0 : inherited.reduce((sum, ns) => sum + ns.prefix.length + ns.namespaceURI.length + 10, 0);
+  const stack: Array<[XmlNode, Map<string, string>]> = [[target, initial]];
+  while (stack.length > 0) {
+    const [node, scope] = stack.pop()!;
+    let inScope = scope;
+    if (node.nodeType === 1) {
+      const element = node as Element;
+      const used = new Set<string>([element.prefix ?? '']);
+      for (let i = 0; i < element.attributes.length; i++) {
+        const attribute = element.attributes.item(i)!;
+        total += attribute.nodeName.length + escapedLength(attribute.value) + 4;
+        if (attribute.nodeName === 'xmlns' || attribute.nodeName.startsWith('xmlns:')) {
+          if (inScope === scope) inScope = new Map(scope);
+          inScope.set(attribute.nodeName.replace(/^xmlns:?/, ''), attribute.value);
+        } else if (attribute.prefix && attribute.prefix !== 'xml') {
+          used.add(attribute.prefix);
+        }
+      }
+      if (inScope.size > MAX_NAMESPACES_IN_SCOPE) {
+        throw new TrustError('SIGNATURE_INVALID', `More than ${MAX_NAMESPACES_IN_SCOPE} namespaces are in scope in the signed content.`);
+      }
+      total += 2 * element.nodeName.length + 5;
+      if (exclusive) for (const prefix of used) total += prefix.length + (inScope.get(prefix)?.length ?? 0) + 10;
+    } else if (node.nodeType === 3 || node.nodeType === 4) {
+      total += escapedLength((node as unknown as { data: string }).data);
+    } else if (node.nodeType === 7) {
+      total += (node as unknown as { data: string }).data.length + node.nodeName.length + 5;
+    }
+    if (total > limit) {
+      throw new TrustError('SIGNATURE_INVALID', `The signed content would canonicalize to more than ${limit} bytes.`);
+    }
+    for (let next = node.firstChild; next; next = next.nextSibling) stack.push([next, inScope]);
+  }
+}
+
+/** Canonical text that is not valid XML text (lone surrogates, control characters) is refused. */
+function checkCharacters(canonical: string): void {
+  if (NOT_XML_CHARACTERS.test(canonical)) {
+    throw new TrustError('SIGNATURE_INVALID', 'The signed content contains characters that XML does not allow.');
+  }
+}
+
+function prefixListOf(parent: Element): string[] {
+  const list = child(parent, EXCLUSIVE_C14N, 'InclusiveNamespaces')?.getAttribute('PrefixList') ?? '';
+  const prefixes = list.split(/\s+/).filter(Boolean);
+  if (prefixes.length > MAX_PREFIX_LIST) {
+    throw new TrustError('SIGNATURE_INVALID', `An InclusiveNamespaces PrefixList names more than ${MAX_PREFIX_LIST} prefixes.`);
+  }
+  return prefixes;
+}
+
+/**
+ * SignedInfo is read before it is authenticated, so it must have the plain shape XML-DSig gives
+ * it (section 4.4): a CanonicalizationMethod, a SignatureMethod and a few References, nothing more.
+ */
+function checkSignedInfoShape(signedInfo: Element): void {
+  let elements = 0;
+  const stack: Element[] = [signedInfo];
+  while (stack.length > 0) {
+    const element = stack.pop()!;
+    if (++elements > MAX_SIGNED_INFO_ELEMENTS) {
+      throw new TrustError('SIGNATURE_INVALID', `SignedInfo has more than ${MAX_SIGNED_INFO_ELEMENTS} elements.`);
+    }
+    for (let next = element.firstChild; next; next = next.nextSibling) if (next.nodeType === 1) stack.push(next as Element);
+  }
+  const counts = new Map<string, number>();
+  for (let next = signedInfo.firstChild; next; next = next.nextSibling) {
+    if (next.nodeType !== 1) continue;
+    const element = next as Element;
+    const name = element.namespaceURI === NS.ds ? (element.localName ?? '') : '';
+    if (!['CanonicalizationMethod', 'SignatureMethod', 'Reference'].includes(name)) {
+      throw new TrustError('SIGNATURE_INVALID', `SignedInfo contains an unexpected element "${element.nodeName}".`);
+    }
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  if (counts.get('CanonicalizationMethod') !== 1 || counts.get('SignatureMethod') !== 1) {
+    throw new TrustError('SIGNATURE_INVALID', 'SignedInfo must contain one CanonicalizationMethod and one SignatureMethod.');
+  }
+  const references = counts.get('Reference') ?? 0;
+  if (references < 1 || references > MAX_SIGNED_INFO_REFERENCES) {
+    throw new TrustError('SIGNATURE_INVALID', `SignedInfo must contain from 1 to ${MAX_SIGNED_INFO_REFERENCES} references.`);
+  }
 }
 
 /** The key type an XML signature algorithm needs, so a key of another type is never used with it. */
@@ -164,28 +282,36 @@ function signersOfSignedInfo(signature: Element, signers: readonly X509Certifica
   const signedInfos = children(signature, NS.ds, 'SignedInfo');
   if (signedInfos.length !== 1) throw new TrustError('SIGNATURE_INVALID', 'The signature must contain exactly one SignedInfo.');
   const signedInfo = signedInfos[0]!;
-  const canonicalization = child(signedInfo, NS.ds, 'CanonicalizationMethod')?.getAttribute('Algorithm') ?? '';
-  const Canonicalizer = SIGNED_INFO_CANONICALIZATION[canonicalization];
+  checkSignedInfoShape(signedInfo);
+  const canonicalizationMethod = child(signedInfo, NS.ds, 'CanonicalizationMethod')!;
+  const canonicalization = canonicalizationMethod.getAttribute('Algorithm') ?? '';
+  const Canonicalizer = lookup(SIGNED_INFO_CANONICALIZATION, canonicalization);
   if (!Canonicalizer) {
     throw new TrustError('SIGNATURE_INVALID', `The canonicalization method "${canonicalization}" is not supported.`);
   }
   const method = child(signedInfo, NS.ds, 'SignatureMethod')?.getAttribute('Algorithm') ?? '';
-  const Algorithm = (signedXml(undefined, allowSha1).SignatureAlgorithms as Record<string, new () => SignatureAlgorithm>)[method];
+  const Algorithm = lookup(signedXml(undefined, allowSha1).SignatureAlgorithms as Record<string, new () => SignatureAlgorithm>, method);
   if (!Algorithm) throw new TrustError('SIGNATURE_INVALID', `The signature algorithm "${method}" is not supported.`);
   const signatureValue = text(child(signature, NS.ds, 'SignatureValue')).replace(/\s+/g, '');
   if (!signatureValue) throw new TrustError('SIGNATURE_INVALID', 'The signature has no SignatureValue.');
 
+  const context = ancestorContext(signedInfo);
+  const exclusive = canonicalization.startsWith(EXCLUSIVE_C14N);
+  const prefixList = exclusive ? prefixListOf(canonicalizationMethod) : [];
+  checkCanonicalCost(signedInfo, context.ancestorNamespaces, exclusive, MAX_SIGNED_INFO_OUTPUT);
   let canonical: string;
   try {
     canonical = String(
       new Canonicalizer().process(signedInfo.cloneNode(true), {
-        ...ancestorContext(signedInfo),
+        ...context,
+        inclusiveNamespacesPrefixList: prefixList,
         defaultNsForPrefix: SignedXml.defaultNsForPrefix,
       }),
     );
   } catch (error) {
     throw new TrustError('SIGNATURE_INVALID', 'SignedInfo could not be canonicalized.', { cause: error });
   }
+  checkCharacters(canonical);
 
   const allowedKeys = keyTypesFor(method);
   return signers.filter((signer) => {
@@ -216,7 +342,9 @@ function elementsById(root: Element): Map<string, Element[]> {
     for (let i = 0; i < element.attributes.length; i++) {
       const attribute = element.attributes.item(i);
       if (attribute && ID_ATTRIBUTES.has(attribute.localName ?? '')) {
-        found.set(attribute.value, [...(found.get(attribute.value) ?? []), element]);
+        const list = found.get(attribute.value);
+        if (list) list.push(element);
+        else found.set(attribute.value, [element]);
       }
     }
     for (let next = element.firstChild; next; next = next.nextSibling) {
@@ -255,6 +383,7 @@ function checkReference(
   target: XmlNode,
   signature: Element,
   allowSha1: boolean,
+  outputLimit: number,
 ): string {
   const transforms = child(reference, NS.ds, 'Transforms');
   let enveloped = false;
@@ -265,12 +394,9 @@ function checkReference(
     if (canonicalization) throw new TrustError('SIGNATURE_INVALID', 'Canonicalization must be the last transform of a reference.');
     if (algorithm === ENVELOPED_SIGNATURE) {
       enveloped = true;
-    } else if (SIGNED_INFO_CANONICALIZATION[algorithm]) {
+    } else if (lookup(SIGNED_INFO_CANONICALIZATION, algorithm)) {
       canonicalization = algorithm;
-      if (algorithm.startsWith(EXCLUSIVE_C14N)) {
-        const list = child(transform, EXCLUSIVE_C14N, 'InclusiveNamespaces')?.getAttribute('PrefixList') ?? '';
-        prefixList = list.split(/\s+/).filter(Boolean);
-      }
+      if (algorithm.startsWith(EXCLUSIVE_C14N)) prefixList = prefixListOf(transform);
     } else {
       throw new TrustError('SIGNATURE_INVALID', `The reference transform "${algorithm}" is not supported.`);
     }
@@ -279,7 +405,7 @@ function checkReference(
     throw new TrustError('SIGNATURE_INVALID', 'The enveloped signature transform is used on content that does not contain the signature.');
   }
   const digestMethod = child(reference, NS.ds, 'DigestMethod')?.getAttribute('Algorithm') ?? '';
-  const hash = DIGESTS[digestMethod] ?? (allowSha1 && digestMethod === SHA1_DIGEST ? 'sha1' : undefined);
+  const hash = lookup(DIGESTS, digestMethod) ?? (allowSha1 && digestMethod === SHA1_DIGEST ? 'sha1' : undefined);
   if (!hash) throw new TrustError('SIGNATURE_INVALID', `The digest method "${digestMethod}" is not supported.`);
 
   const context = target.nodeType === 1 ? ancestorContext(target as Element) : { ancestorNamespaces: [], ancestorXmlAttributes: [] };
@@ -294,7 +420,8 @@ function checkReference(
   // A same-document reference is dereferenced without comments (XML-DSig 1.1 section 4.4.3.3),
   // so the "with comments" variants give the same result as the plain ones, which skip comments.
   const plain = (canonicalization ?? 'http://www.w3.org/TR/2001/REC-xml-c14n-20010315').replace('#WithComments', '');
-  const Canonicalizer = SIGNED_INFO_CANONICALIZATION[plain.endsWith('xml-exc-c14n') ? EXCLUSIVE_C14N : plain]!;
+  const Canonicalizer = lookup(SIGNED_INFO_CANONICALIZATION, plain.endsWith('xml-exc-c14n') ? EXCLUSIVE_C14N : plain)!;
+  checkCanonicalCost(copy, context.ancestorNamespaces, Canonicalizer === ExclusiveCanonicalization, outputLimit);
   let canonical: string;
   try {
     canonical = String(
@@ -307,6 +434,7 @@ function checkReference(
   } catch (error) {
     throw new TrustError('SIGNATURE_INVALID', 'A signed reference could not be canonicalized.', { cause: error });
   }
+  checkCharacters(canonical);
   const expected = Buffer.from(text(child(reference, NS.ds, 'DigestValue')).replace(/\s+/g, ''), 'base64');
   const computed = createHash(hash).update(canonical, 'utf8').digest();
   if (expected.length !== computed.length || !timingSafeEqual(expected, computed)) {
@@ -405,7 +533,7 @@ export function verifyEnvelopedSignature(
     if (coversRoot && rootIds.some((id) => (ids.get(id) ?? []).length !== 1)) {
       throw new TrustError('SIGNATURE_SCOPE', 'The root element\'s Id is not unique in the document.');
     }
-    const canonical = checkReference(reference, target, signature, allowSha1);
+    const canonical = checkReference(reference, target, signature, allowSha1, 2 * options.maxBytes);
     if (coversRoot) content = canonical;
   }
   if (content === undefined) throw new TrustError('SIGNATURE_SCOPE', 'The signature does not cover the whole document.');

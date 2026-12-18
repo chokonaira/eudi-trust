@@ -23,4 +23,7 @@ First preview.
 - Rollback protection with `previous`, `store.nextUpdate` and `store.expiredLists()`.
 - Safe XML parsing and downloads: no DOCTYPE, at most 100 levels of nesting, parser warnings are
   errors, size limits, timeouts, at most five http(s) redirects.
-- Every finding of the December 2026 security review fixed, each with a regression test.
+- Every finding of the two December 2026 security reviews fixed, each with a regression test:
+  bounded canonicalization cost, a strict SignedInfo shape, an allow-list of certificate signature
+  algorithms, limits on issuer keys, cached signature checks, rollback marks that survive failed
+  loads, identities tied to the service state in force, and stricter option checks.

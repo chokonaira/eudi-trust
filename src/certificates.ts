@@ -16,6 +16,13 @@ export interface CertificateDetails {
   keyType: string | undefined;
   /** The OID of the algorithm the issuer signed the certificate with. */
   signatureAlgorithm: string;
+  /** True when that algorithm is on the allow-list: SHA-2 with RSA, RSA-PSS or ECDSA, or EdDSA. */
+  strongSignature: boolean;
+  /**
+   * Whether the key may verify other certificates: `strong`; `weak` (RSA under 2048 bits, DSA up
+   * to 3072 bits); or `refused` (keys that are unusually slow to verify with, or unknown types).
+   */
+  issuerKey: 'strong' | 'weak' | 'refused';
   /** basicConstraints pathLenConstraint, when present (RFC 5280 section 4.2.1.9). */
   pathLength: number | undefined;
   /** OIDs of the extensions marked critical. */
@@ -162,10 +169,12 @@ export function detailsOf(cert: X509Certificate): CertificateDetails {
 
   let keyId: string | undefined;
   let keyType: string | undefined;
+  let issuerKey: CertificateDetails['issuerKey'] = 'refused';
   try {
     const key = cert.publicKey;
     keyId = sha256(key.export({ type: 'spki', format: 'der' }));
     keyType = key.asymmetricKeyType;
+    issuerKey = issuerKeyStrength(key);
   } catch {
     // An algorithm Node cannot load: such a certificate can never verify or match anything.
   }
@@ -175,6 +184,8 @@ export function detailsOf(cert: X509Certificate): CertificateDetails {
     keyId,
     keyType,
     signatureAlgorithm: oidOf(der, algorithmOid),
+    strongSignature: strongSignatureAlgorithm(der, signatureAlgorithm),
+    issuerKey,
     pathLength,
     criticalExtensions,
   };
@@ -182,18 +193,81 @@ export function detailsOf(cert: X509Certificate): CertificateDetails {
   return result;
 }
 
-/** Signature algorithms whose collisions are practical, refused on certificates by default. */
-const WEAK_SIGNATURE_ALGORITHMS = new Set([
-  '1.2.840.113549.1.1.2', // md2WithRSAEncryption
-  '1.2.840.113549.1.1.4', // md5WithRSAEncryption
-  '1.2.840.113549.1.1.5', // sha1WithRSAEncryption
-  '1.2.840.10045.4.1', // ecdsa-with-SHA1
-  '1.2.840.10040.4.3', // dsa-with-sha1
-  '1.3.14.3.2.29', // sha1WithRSA (OIW)
+const SHA2 = new Set([
+  '2.16.840.1.101.3.4.2.1', // SHA-256
+  '2.16.840.1.101.3.4.2.2', // SHA-384
+  '2.16.840.1.101.3.4.2.3', // SHA-512
+  '2.16.840.1.101.3.4.2.4', // SHA-224
 ]);
+/** Certificate signature algorithms accepted by default (RFC 4055, RFC 5758, RFC 8410). */
+const STRONG_SIGNATURE_ALGORITHMS = new Set([
+  '1.2.840.113549.1.1.11', // sha256WithRSAEncryption
+  '1.2.840.113549.1.1.12', // sha384WithRSAEncryption
+  '1.2.840.113549.1.1.13', // sha512WithRSAEncryption
+  '1.2.840.113549.1.1.14', // sha224WithRSAEncryption
+  '1.2.840.10045.4.3.1', // ecdsa-with-SHA224
+  '1.2.840.10045.4.3.2', // ecdsa-with-SHA256
+  '1.2.840.10045.4.3.3', // ecdsa-with-SHA384
+  '1.2.840.10045.4.3.4', // ecdsa-with-SHA512
+  '1.3.101.112', // Ed25519
+  '1.3.101.113', // Ed448
+]);
+const RSASSA_PSS = '1.2.840.113549.1.1.10';
+const MGF1 = '1.2.840.113549.1.1.8';
 
-export function hasWeakSignature(cert: X509Certificate): boolean {
-  return WEAK_SIGNATURE_ALGORITHMS.has(detailsOf(cert).signatureAlgorithm);
+/** True for an allow-listed algorithm, or RSA-PSS whose hash and MGF1 hash are both SHA-2 (RFC 4055 section 3.1). */
+function strongSignatureAlgorithm(der: Buffer, algorithm: Tlv): boolean {
+  const [oid, parameters] = childrenOf(der, algorithm);
+  if (!oid) return false;
+  const name = oidOf(der, oid);
+  if (STRONG_SIGNATURE_ALGORITHMS.has(name)) return true;
+  if (name !== RSASSA_PSS || !parameters || parameters.tag !== 0x30) return false;
+  const fields = childrenOf(der, parameters);
+  const hashField = fields.find((field) => field.tag === 0xa0);
+  const mgfField = fields.find((field) => field.tag === 0xa1);
+  if (!hashField || !mgfField) return false; // the defaults are SHA-1
+  const hashOid = childrenOf(der, childrenOf(der, hashField)[0]!)[0];
+  const [mgfOid, mgfHash] = childrenOf(der, childrenOf(der, mgfField)[0]!);
+  const mgfHashOid = mgfHash ? childrenOf(der, mgfHash)[0] : undefined;
+  return (
+    hashOid !== undefined &&
+    SHA2.has(oidOf(der, hashOid)) &&
+    mgfOid !== undefined &&
+    oidOf(der, mgfOid) === MGF1 &&
+    mgfHashOid !== undefined &&
+    SHA2.has(oidOf(der, mgfHashOid))
+  );
+}
+
+/**
+ * How suitable a key is for verifying other certificates. RSA keys over 8192 bits or with a
+ * public exponent over 2^32 are refused: they verify thousands of times more slowly than normal
+ * keys, so an attacker could use them to tie up a server.
+ */
+function issuerKeyStrength(key: import('node:crypto').KeyObject): CertificateDetails['issuerKey'] {
+  const details = key.asymmetricKeyDetails ?? {};
+  switch (key.asymmetricKeyType) {
+    case 'rsa':
+    case 'rsa-pss': {
+      const bits = details.modulusLength ?? 0;
+      const exponent = details.publicExponent ?? 0n;
+      if (bits > 8192 || exponent > 2n ** 32n || exponent < 3n) return 'refused';
+      return bits >= 2048 ? 'strong' : 'weak';
+    }
+    case 'ec':
+    case 'ed25519':
+    case 'ed448':
+      return 'strong';
+    case 'dsa':
+      return (details.modulusLength ?? Infinity) <= 3072 ? 'weak' : 'refused';
+    default:
+      return 'refused';
+  }
+}
+
+/** False when the certificate is signed with SHA-1, MD5 or any algorithm not on the allow-list. */
+export function hasStrongSignature(cert: X509Certificate): boolean {
+  return detailsOf(cert).strongSignature;
 }
 
 /**
@@ -284,9 +358,21 @@ export function selfIssued(cert: X509Certificate): boolean {
   return nameKey(cert.subject) === nameKey(cert.issuer);
 }
 
-/** A comparison key for a distinguished name as Node prints it: case and spacing ignored. */
+/**
+ * A comparison key for a distinguished name as Node prints it (one attribute per line): escapes
+ * undone, leading, trailing and repeated spaces and case ignored, close to how OpenSSL compares
+ * names (RFC 5280 section 7.1). Used only to find candidate issuers; `checkIssued` decides.
+ */
 export function nameKey(name: string): string {
-  return name.toLowerCase().replace(/\s+/g, ' ').trim();
+  return name
+    .split('\n')
+    .map((line) => {
+      const at = line.indexOf('=');
+      const type = line.slice(0, at).trim().toLowerCase();
+      const value = line.slice(at + 1).replace(/\\(.)/g, '$1').trim().replace(/\s+/g, ' ').toLowerCase();
+      return `${type}=${value}`;
+    })
+    .join('\n');
 }
 
 export function notBefore(cert: X509Certificate): Date {

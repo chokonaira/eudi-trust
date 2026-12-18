@@ -107,7 +107,7 @@ your certificate chain ──path building, signatures, validity──▶ listed
 | `timeoutMs` | 30 000 | Timeout per request. |
 | `concurrency` | 6 | National lists fetched at once. |
 | `fetch` | global `fetch` | Your own fetch, for proxies, caching or tests. |
-| `previous` | none | The store from your last load. An older list (lower sequence number) is refused as `LIST_ROLLBACK` and the newer one is kept. |
+| `previous` | none | The store from your last load. A list older than the newest seen for its territory, or with the same sequence number but different content, is refused as `LIST_ROLLBACK`, and the newer one is kept while it is current. The newest sequence number per territory (`store.marks`) carries forward from load to load, also through loads in which a list could not be fetched. |
 
 The LOTL must load, or the call rejects with a `TrustError`. National lists that fail are listed in
 `store.failures` with a `code` and a `message`.
@@ -129,22 +129,27 @@ any order. Returns `{ trusted: true, anchor, path }` or `{ trusted: false, code,
 | `statuses` | `[SERVICE_STATUS.granted]` | Statuses that count as trusted. |
 | `maxDepth` | 8 | Most intermediates between your certificate and the listed one, from 0 to 16. |
 | `checkAnchorValidity` | `true` | Require the listed certificate to be valid at `at`. Set `false` for the RFC 5280 trust-anchor model, where only its key and the service status count. |
-| `allowWeakCertificateSignatures` | `false` | Accept certificates signed with SHA-1 or MD5. |
+| `allowWeakCertificateSignatures` | `false` | Accept certificate signatures outside the allow-list (such as SHA-1 or MD5), and issuer RSA keys under 2048 bits or DSA keys. |
 
 The path is accepted only when ([RFC 5280](https://www.rfc-editor.org/rfc/rfc5280) sections 4.2 and
 6.1):
 
-- it ends at a certificate a matching service lists: either your certificate itself, byte for byte,
-  or a listed CA certificate that signed the last certificate on the path;
+- it ends at a certificate that a matching service lists in its state at `at` (a history entry
+  that lists no certificate keeps the service's other identities): either your certificate itself,
+  byte for byte, or a listed CA certificate that signed the last certificate on the path;
 - every issuer's name matches, its key verifies the signature, it is a CA (`cA`) allowed to sign
   certificates (`keyCertSign`), and the path stays within its `pathLenConstraint`;
 - every certificate on the path is valid at `at`, and so is the listed one unless
   `checkAnchorValidity` is `false`;
-- no certificate below the listed one is signed with SHA-1 or MD5 or carries a critical extension
-  this library does not process. Name constraints and policy constraints are not processed, so a
-  critical one is refused rather than ignored.
+- every certificate below the listed one is signed with an allow-listed algorithm (SHA-2 with RSA
+  PKCS#1 v1.5, RSA-PSS with SHA-2 for both hash and MGF1, ECDSA with SHA-2, Ed25519 or Ed448), and
+  every issuer key is RSA of 2048 to 8192 bits with a public exponent up to 2^32, EC or EdDSA;
+- no certificate below the listed one carries a critical extension this library does not process.
+  Name constraints and policy constraints are not processed, so a critical one is refused rather
+  than ignored.
 
-Intermediates may come in any order; path building tries every candidate within a fixed budget.
+Intermediates may come in any order; path building tries every candidate, checks each pair of
+certificates at most once and stops after 256 signature checks.
 `anchor` says which territory, provider, service, status and list (`listSequenceNumber`,
 `listNextUpdate`) the path ends at. When the result is not trusted, `code` is one of `CHAIN_EMPTY`,
 `TOO_MANY_CERTIFICATES`, `NO_CANDIDATES`, `CERT_NOT_VALID_AT_TIME`, `ANCHOR_NOT_VALID_AT_TIME`,
@@ -190,9 +195,16 @@ Every failure the library reports on purpose is a `TrustError` with a stable `co
   signature transform and Canonical XML 1.0 or Exclusive Canonical XML 1.0; anything else, such as
   XPath or XSLT transforms or Canonical XML 1.1, is refused.
 - **XML.** No DOCTYPE or entity declarations, at most 100 levels of nesting, a size limit on every
-  document and every download, and every parser error or warning is fatal.
-- **Time.** Every check takes time linear in the size of its input, and path building stops after
-  32 certificates or 2,000 candidate issuers, so hostile input cannot tie up your server.
+  document and every download, and every parser error or warning is fatal (except the warning about
+  a U+FFFD replacement character, which is legal XML). Signed content with characters XML does not
+  allow, such as lone surrogates, is refused.
+- **Bounded work.** Hostile input cannot tie up your server. SignedInfo must have its plain shape
+  (a canonicalization method, a signature method and at most eight references) and is checked
+  before anything it points to. Before anything is canonicalized, its canonical size is estimated
+  in one pass and capped (256 KiB for SignedInfo, twice `maxBytes` for content), with at most 64
+  namespaces in scope and 16 inclusive-namespace prefixes. Path building accepts at most 32
+  certificates, makes at most 256 signature checks and refuses issuer keys built to be slow to
+  verify with.
 - **Network.** Only `http` and `https`, also for redirects (at most five), with timeouts. Signatures
   protect a list's integrity over plain `http`, but not its freshness: someone in the middle could
   replay an older, validly signed list until its `NextUpdate`. Prefer `https`, and pass `previous`

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { NS, TSL_MIME_TYPE } from './constants.js';
 import { TrustError } from './errors.js';
 import { parseCertificate, type X509Certificate } from './certificates.js';
@@ -70,6 +71,8 @@ export interface TrustedList {
   providers: TrustServiceProvider[];
   /** Problems that did not stop the list from being read, such as an unreadable certificate. */
   warnings: string[];
+  /** SHA-256 of the signed content, hex: two issues with the same sequence number must not differ. */
+  digest: string;
 }
 
 /** The English text of a multilingual name list, or the first one there is. */
@@ -222,6 +225,7 @@ export function parseTrustedList(signedXml: string, maxBytes: number): TrustedLi
     pointers,
     providers,
     warnings,
+    digest: createHash('sha256').update(signedXml, 'utf8').digest('hex'),
   };
 }
 

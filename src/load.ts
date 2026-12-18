@@ -3,7 +3,7 @@ import { TrustError, type TrustErrorCode } from './errors.js';
 import { parseCertificate, type CertificateInput } from './certificates.js';
 import { verifyEnvelopedSignature } from './signature.js';
 import { isXmlPointer, parseTrustedList, type TrustedList, type TrustedListPointer } from './trusted-list.js';
-import { TrustStore } from './store.js';
+import { TrustStore, type ListMark } from './store.js';
 
 export interface VerifyListOptions {
   /** Largest document accepted, in bytes. Default 32 MiB. */
@@ -25,12 +25,13 @@ export function verifyTrustedList(
   signers: readonly CertificateInput[],
   options: VerifyListOptions = {},
 ): TrustedList {
-  const maxBytes = positiveInteger(options.maxBytes, DEFAULTS.maxBytes, 'maxBytes');
+  const maxBytes = positiveInteger(options.maxBytes, DEFAULTS.maxBytes, 'maxBytes', MAX_BYTES_LIMIT);
   if (!Array.isArray(signers)) throw new TrustError('OPTIONS_INVALID', 'signers must be an array of certificates.');
+  const now = options.now ?? new Date();
+  if (!(now instanceof Date) || Number.isNaN(now.getTime())) throw new TrustError('OPTIONS_INVALID', 'options.now must be a valid Date.');
   const certificates = signers.map(parseCertificate);
   const signed = verifyEnvelopedSignature(xml, certificates, { maxBytes, allowSha1: options.allowSha1 ?? false });
   const list = parseTrustedList(signed, maxBytes);
-  const now = options.now ?? new Date();
   if (!options.acceptExpired && list.nextUpdate && list.nextUpdate.getTime() < now.getTime()) {
     throw new TrustError(
       'LIST_EXPIRED',
@@ -156,10 +157,29 @@ function describeFetchError(error: unknown, timeoutMs: number): string {
   return 'unknown network error';
 }
 
-function positiveInteger(value: number | undefined, fallback: number, name: string): number {
+const MAX_BYTES_LIMIT = 1024 * 1024 * 1024;
+const MAX_TIMEOUT_MS = 10 * 60 * 1000;
+const MAX_CONCURRENCY = 64;
+
+function positiveInteger(value: number | undefined, fallback: number, name: string, max: number): number {
   if (value === undefined) return fallback;
-  if (!Number.isInteger(value) || value <= 0) throw new TrustError('OPTIONS_INVALID', `options.${name} must be a positive whole number.`);
+  if (!Number.isInteger(value) || value <= 0 || value > max) {
+    throw new TrustError('OPTIONS_INVALID', `options.${name} must be a whole number from 1 to ${max}.`);
+  }
   return value;
+}
+
+/** Why a list is older than, or conflicts with, the newest one seen for its territory; undefined when it is fine. */
+function rollback(list: TrustedList, marks: ReadonlyMap<string, ListMark>): string | undefined {
+  const mark = marks.get(list.territory.toUpperCase());
+  if (!mark) return undefined;
+  if (list.sequenceNumber < mark.sequenceNumber) {
+    return `has sequence number ${list.sequenceNumber}, older than the ${mark.sequenceNumber} seen before.`;
+  }
+  if (list.sequenceNumber === mark.sequenceNumber && list.digest !== mark.digest) {
+    return `has sequence number ${list.sequenceNumber} like the one seen before, but different content.`;
+  }
+  return undefined;
 }
 
 async function inBatches<T, R>(items: readonly T[], size: number, run: (item: T) => Promise<R>): Promise<R[]> {
@@ -196,26 +216,28 @@ export async function loadTrustedLists(options: LoadOptions): Promise<TrustStore
   }
   const fetchFn = options.fetch ?? (globalThis.fetch as FetchLike | undefined);
   if (typeof fetchFn !== 'function') throw new TrustError('OPTIONS_INVALID', 'No fetch function is available; pass options.fetch.');
-  const maxBytes = positiveInteger(options.maxBytes, DEFAULTS.maxBytes, 'maxBytes');
-  const timeoutMs = positiveInteger(options.timeoutMs, DEFAULTS.timeoutMs, 'timeoutMs');
-  const concurrency = positiveInteger(options.concurrency, DEFAULTS.concurrency, 'concurrency');
+  const maxBytes = positiveInteger(options.maxBytes, DEFAULTS.maxBytes, 'maxBytes', MAX_BYTES_LIMIT);
+  const timeoutMs = positiveInteger(options.timeoutMs, DEFAULTS.timeoutMs, 'timeoutMs', MAX_TIMEOUT_MS);
+  const concurrency = positiveInteger(options.concurrency, DEFAULTS.concurrency, 'concurrency', MAX_CONCURRENCY);
   const now = options.now ?? new Date();
-  if (!(now instanceof Date) || Number.isNaN(now.getTime())) throw new TrustError('OPTIONS_INVALID', 'options.now is not a valid date.');
+  if (!(now instanceof Date) || Number.isNaN(now.getTime())) throw new TrustError('OPTIONS_INVALID', 'options.now must be a valid Date.');
+  if (options.territories !== undefined && (!Array.isArray(options.territories) || options.territories.some((t) => typeof t !== 'string'))) {
+    throw new TrustError('OPTIONS_INVALID', 'options.territories must be an array of strings.');
+  }
+  if (options.previous !== undefined && !(options.previous instanceof TrustStore)) {
+    throw new TrustError('OPTIONS_INVALID', 'options.previous must be a TrustStore.');
+  }
   const verifyOptions: VerifyListOptions = { ...options, maxBytes, now };
-  const previous = new Map((options.previous?.lists ?? []).map((list) => [list.territory.toUpperCase(), list]));
+  const previousLists = new Map((options.previous?.lists ?? []).map((list) => [list.territory.toUpperCase(), list]));
+  const marks = options.previous?.marks ?? new Map<string, ListMark>();
 
   const lotlUrl = options.lotlUrl ?? EU_LOTL_URL;
   const lotl = verifyTrustedList(await fetchText(lotlUrl, fetchFn, timeoutMs, maxBytes), options.lotlSigners, verifyOptions);
   if (lotl.type !== LIST_TYPE.euListOfTheLists) {
     throw new TrustError('LIST_MISMATCH', `The list at ${lotlUrl} is not a list of trusted lists (TSLType ${lotl.type || 'missing'}).`);
   }
-  const previousLotl = options.previous?.lotl;
-  if (previousLotl && lotl.sequenceNumber < previousLotl.sequenceNumber) {
-    throw new TrustError(
-      'LIST_ROLLBACK',
-      `The list of trusted lists has sequence number ${lotl.sequenceNumber}, older than the ${previousLotl.sequenceNumber} loaded before.`,
-    );
-  }
+  const lotlProblem = rollback(lotl, marks);
+  if (lotlProblem) throw new TrustError('LIST_ROLLBACK', `The list of trusted lists ${lotlProblem}`);
 
   const wanted = options.territories?.map((t) => t.toUpperCase());
   const pointers = lotl.pointers.filter(
@@ -241,13 +263,8 @@ export async function loadTrustedLists(options: LoadOptions): Promise<TrustStore
           `The LOTL points to a list for ${pointer.territory}, but the list says ${list.territory}.`,
         );
       }
-      const before = previous.get(list.territory.toUpperCase());
-      if (before && list.sequenceNumber < before.sequenceNumber) {
-        throw new TrustError(
-          'LIST_ROLLBACK',
-          `The list has sequence number ${list.sequenceNumber}, older than the ${before.sequenceNumber} loaded before.`,
-        );
-      }
+      const problem = rollback(list, marks);
+      if (problem) throw new TrustError('LIST_ROLLBACK', `The list ${problem}`);
       return { ok: true, list };
     } catch (error) {
       const trustError =
@@ -269,10 +286,12 @@ export async function loadTrustedLists(options: LoadOptions): Promise<TrustStore
       continue;
     }
     failures.push(outcome.failure);
-    // A replayed older list must not erase the newer one: keep what was loaded before.
-    const kept = outcome.failure.code === 'LIST_ROLLBACK' ? previous.get(outcome.failure.territory.toUpperCase()) : undefined;
-    if (kept) lists.push(kept);
+    // A replayed older list must not erase the newer one: keep what was loaded before, while it
+    // is still current.
+    const kept = outcome.failure.code === 'LIST_ROLLBACK' ? previousLists.get(outcome.failure.territory.toUpperCase()) : undefined;
+    if (kept && (options.acceptExpired || !kept.nextUpdate || kept.nextUpdate.getTime() >= now.getTime())) lists.push(kept);
   }
-  return new TrustStore(lists, { lotl, failures });
+  // The marks carry forward for every territory, also those that failed this time.
+  return new TrustStore(lists, { lotl, failures, marks });
 }
 

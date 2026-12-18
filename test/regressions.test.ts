@@ -395,3 +395,204 @@ describe('loading', () => {
 });
 
 void webcrypto;
+
+describe('second review', () => {
+  const ds = 'http://www.w3.org/2000/09/xmldsig#';
+  const unsigned = (signedInfoBody: string, canonicalization = 'http://www.w3.org/2001/10/xml-exc-c14n#', rootAttributes = '') =>
+    `<r${rootAttributes}><ds:Signature xmlns:ds="${ds}"><ds:SignedInfo>` +
+    `<ds:CanonicalizationMethod Algorithm="${canonicalization}"/>` +
+    `<ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256"/>` +
+    `${signedInfoBody}</ds:SignedInfo><ds:SignatureValue>AAAA</ds:SignatureValue></ds:Signature></r>`;
+
+  function timed(run: () => unknown): { result: string; ms: number } {
+    const started = Date.now();
+    const result = code(run);
+    return { result, ms: Date.now() - started };
+  }
+
+  it('refuses a 1 MB unsigned document built to blow up namespace rendering, without work', () => {
+    const blowUp = unsigned(`<x xmlns:p="${'u'.repeat(1_000_000)}">${'<p:a/>'.repeat(2500)}</x>`);
+    const { result, ms } = timed(() => verifyEnvelopedSignature(blowUp, [ec.cert], opts));
+    expect(result).toBe('SIGNATURE_INVALID');
+    expect(ms).toBeLessThan(1000);
+  });
+
+  it('refuses many inherited namespaces and long prefix lists before canonicalizing', () => {
+    const declarations = Array.from({ length: 20_000 }, (_, i) => ` xmlns:n${i}="urn:n${i}"`).join('');
+    const reference = '<ds:Reference URI=""><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>AA==</ds:DigestValue></ds:Reference>';
+    const inclusive = unsigned(reference, 'http://www.w3.org/TR/2001/REC-xml-c14n-20010315', declarations);
+    expect(timed(() => verifyEnvelopedSignature(inclusive, [ec.cert], opts)).ms).toBeLessThan(1000);
+    expect(code(() => verifyEnvelopedSignature(inclusive, [ec.cert], opts))).toBe('SIGNATURE_INVALID');
+    const prefixes = Array.from({ length: 40_000 }, (_, i) => `p${i}`).join(' ');
+    const longList = unsigned(reference).replace(
+      '<ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>',
+      `<ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"><ec:InclusiveNamespaces xmlns:ec="http://www.w3.org/2001/10/xml-exc-c14n#" PrefixList="${prefixes}"/></ds:CanonicalizationMethod>`,
+    );
+    expect(code(() => verifyEnvelopedSignature(longList, [ec.cert], opts))).toBe('SIGNATURE_INVALID');
+  });
+
+  it('refuses a SignedInfo with anything but the three expected kinds of element', () => {
+    const extra = unsigned('<ds:Reference URI=""/><ds:Object/>');
+    expect(code(() => verifyEnvelopedSignature(extra, [ec.cert], opts))).toBe('SIGNATURE_INVALID');
+  });
+
+  it('bounds the work on a replayed genuine signature over stuffed content', () => {
+    const signed = sign(listXml(), ec);
+    const stuffed = signed.replace(
+      '</tsl:SchemeInformation>',
+      `</tsl:SchemeInformation><x xmlns:p="${'u'.repeat(100_000)}">${'<p:a/>'.repeat(3000)}</x>`,
+    );
+    const { result, ms } = timed(() => verifyTrustedList(stuffed, [ec.cert], { now: NOW }));
+    expect(result).toBe('SIGNATURE_INVALID');
+    expect(ms).toBeLessThan(2000);
+  });
+
+  it('handles 40,000 duplicate Ids in linear time', () => {
+    const signed = sign(listXml(), ec);
+    const stuffed = signed.replace('</tsl:SchemeInformation>', '</tsl:SchemeInformation>' + '<x Id="d"/>'.repeat(40_000));
+    const { result, ms } = timed(() => verifyTrustedList(stuffed, [ec.cert], { now: NOW }));
+    expect(result).toBe('SIGNATURE_INVALID');
+    expect(ms).toBeLessThan(2000);
+  });
+
+  it('refuses a lone surrogate that would verify against a signature over U+FFFD', () => {
+    const signed = sign(listXml({ providers: [{ name: 'Provider \uFFFD', services: [] }] }), ec);
+    expect(code(() => verifyTrustedList(signed, [ec.cert], { now: NOW }))).toBe('ACCEPTED');
+    const surrogate = signed.replace('\uFFFD', '&#xD800;');
+    expect(code(() => verifyTrustedList(surrogate, [ec.cert], { now: NOW }))).toBe('SIGNATURE_INVALID');
+  });
+
+  async function withSignatureAlgorithm(base: Identity, oid: string): Promise<string> {
+    const cert = AsnConvert.parse(base.generated.rawData, Certificate);
+    cert.tbsCertificate.signature = new AlgorithmIdentifier({ algorithm: oid });
+    cert.signatureAlgorithm = new AlgorithmIdentifier({ algorithm: oid });
+    return Buffer.from(AsnConvert.serialize(cert)).toString('base64');
+  }
+
+  it('refuses signature algorithms outside the allow-list, such as MD5 under an OIW OID and RSA-PSS with SHA-1 defaults', async () => {
+    const rsaRoot = await identity({ subject: 'CN=RSA Root,C=DE', ca: true, kind: 'rsa' });
+    const leaf = await identity({ subject: 'CN=Leaf,C=DE', issuer: rsaRoot });
+    const store = storeWith([{ name: 'Example', services: [{ certs: [rsaRoot.certB64] }] }]);
+    for (const oid of ['1.3.14.3.2.3', '1.2.840.113549.1.1.10']) {
+      const result = await store.verifyChain([await withSignatureAlgorithm(leaf, oid)], { at: NOW });
+      expect(result.trusted ? 'trusted' : result.code).toBe('WEAK_SIGNATURE');
+    }
+    expect((await store.verifyChain([leaf.certPem], { at: NOW })).trusted).toBe(true);
+  });
+
+  it('refuses issuer keys built to be slow to verify with, before verifying anything', async () => {
+    const rsaCa = await identity({ subject: 'CN=Slow CA,C=DE', ca: true, kind: 'rsa', issuer: root });
+    const jwk = (await webcrypto.subtle.exportKey('jwk', rsaCa.keys.publicKey)) as { n: string };
+    const huge = Buffer.from('01' + 'ff'.repeat(15) + '01', 'hex').toString('base64url'); // e > 2^32
+    const { createPublicKey } = await import('node:crypto');
+    const spki = createPublicKey({ key: { kty: 'RSA', n: jwk.n, e: huge }, format: 'jwk' }).export({ type: 'spki', format: 'der' });
+    const cert = AsnConvert.parse(rsaCa.generated.rawData, Certificate);
+    cert.tbsCertificate.subjectPublicKeyInfo = AsnConvert.parse(spki, SubjectPublicKeyInfo);
+    const slowCa = Buffer.from(AsnConvert.serialize(cert)).toString('base64');
+    const leaf = await identity({ subject: 'CN=Leaf,C=DE', issuer: rsaCa });
+    const store = storeWith([{ name: 'Example', services: [{ certs: [root.certB64] }] }]);
+    const result = await store.verifyChain([leaf.certPem, slowCa], { at: NOW });
+    expect(result.trusted ? 'trusted' : result.code).toBe('WEAK_SIGNATURE');
+  });
+
+  it('refuses RSA issuer keys under 2048 bits unless weak signatures are allowed', async () => {
+    const { generateKeyPairSync } = await import('node:crypto');
+    const small = generateKeyPairSync('rsa', { modulusLength: 1024 });
+    const keys = {
+      publicKey: await webcrypto.subtle.importKey('spki', small.publicKey.export({ type: 'spki', format: 'der' }), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, true, ['verify']),
+      privateKey: await webcrypto.subtle.importKey('pkcs8', small.privateKey.export({ type: 'pkcs8', format: 'der' }), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, true, ['sign']),
+    } as CryptoKeyPair;
+    const weakRoot = await identity({ subject: 'CN=Weak root,C=DE', ca: true, kind: 'rsa', keys });
+    const leaf = await identity({ subject: 'CN=Leaf,C=DE', issuer: weakRoot });
+    const store = storeWith([{ name: 'Example', services: [{ certs: [weakRoot.certB64] }] }]);
+    const strict = await store.verifyChain([leaf.certPem], { at: NOW });
+    expect(strict.trusted ? 'trusted' : strict.code).toBe('WEAK_SIGNATURE');
+    expect((await store.verifyChain([leaf.certPem], { at: NOW, allowWeakCertificateSignatures: true })).trusted).toBe(true);
+  });
+
+  it('checks each pair of certificates at most once, so a loop of 31 same-name CAs stays fast', async () => {
+    const first = await identity({ subject: 'CN=Loop CA', ca: true });
+    const loop: Identity[] = [first];
+    for (let i = 1; i < 31; i++) loop.push(await identity({ subject: 'CN=Loop CA', ca: true, issuer: loop[0]!, keys: first.keys }));
+    const leaf = await identity({ subject: 'CN=Leaf', issuer: first });
+    const store = storeWith([{ name: 'Example', services: [{ certs: [root.certB64] }] }]);
+    const started = Date.now();
+    const result = await store.verifyChain([leaf.certPem, ...loop.map((c) => c.certPem)], { at: NOW, maxDepth: 16 });
+    expect(result.trusted).toBe(false);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it('trusts a certificate only in the service state that lists it', async () => {
+    const oldCa = await identity({ subject: 'CN=Old CA key,C=DE', ca: true });
+    const newCa = await identity({ subject: 'CN=New CA key,C=DE', ca: true });
+    const leaf = await identity({ subject: 'CN=Leaf,C=DE', issuer: oldCa });
+    const xml = listXml({
+      providers: [
+        {
+          name: 'Example',
+          services: [
+            { certs: [newCa.certB64], since: '2026-06-01T00:00:00Z', history: [{ status: GRANTED, since: '2020-01-01T00:00:00Z', certs: [oldCa.certB64] }] },
+          ],
+        },
+      ],
+    });
+    const store = new TrustStore([parseTrustedList(xml, MAX)]);
+    expect((await store.verifyChain([leaf.certPem], { at: NOW })).trusted).toBe(false);
+    expect((await store.verifyChain([leaf.certPem], { at: new Date('2026-03-01T00:00:00Z') })).trusted).toBe(true);
+  });
+
+  it('matches issuer names with stray spaces as OpenSSL does', async () => {
+    const leaf = await identity({ subject: 'CN=Leaf,C=DE', issuer: root, issuerName: 'CN= Root QC CA ,O=Example Trust,C=DE' });
+    expect(leaf.cert.checkIssued(root.cert)).toBe(true);
+    const store = storeWith([{ name: 'Example', services: [{ certs: [root.certB64] }] }]);
+    expect((await store.verifyChain([leaf.certPem], { at: NOW })).trusted).toBe(true);
+  });
+
+  it('refuses invalid option values instead of failing open or throwing a TypeError', async () => {
+    const expired = sign(listXml({ nextUpdate: '2020-01-01T00:00:00Z' }), ec);
+    expect(code(() => verifyTrustedList(expired, [ec.cert], { now: new Date('x') }))).toBe('OPTIONS_INVALID');
+    const store = storeWith([{ name: 'Example', services: [{ certs: [root.certB64] }] }]);
+    await expect(store.verifyChain([root.certPem], { statuses: GRANTED as never })).rejects.toMatchObject({ code: 'OPTIONS_INVALID' });
+    await expect(store.verifyChain([root.certPem], { territories: 'DE' as never })).rejects.toMatchObject({ code: 'OPTIONS_INVALID' });
+    for (const bad of [{ timeoutMs: 2 ** 32 }, { territories: 'DE' as never }]) {
+      await expect(loadTrustedLists({ lotlSigners: [ec.cert], fetch: fakeFetch({}), ...bad })).rejects.toMatchObject({ code: 'OPTIONS_INVALID' });
+    }
+  });
+});
+
+describe('second review: rollback across loads', () => {
+  let lotlSigner: Identity;
+  let deSigner: Identity;
+  const DE = 'https://tl.example.de/tl.xml';
+  const lotl = () => sign(listXml({ territory: 'EU', type: LIST_TYPE.euListOfTheLists, sequence: '300', pointers: [{ location: DE, territory: 'DE', signers: [deSigner.certB64] }] }), lotlSigner);
+  const national = (sequence: string, status = GRANTED) =>
+    sign(listXml({ territory: 'DE', sequence, providers: [{ name: 'DE', services: [{ certs: [root.certB64], status }] }] }), deSigner);
+
+  beforeAll(async () => {
+    lotlSigner = await identity({ subject: 'CN=LOTL signer 2' });
+    deSigner = await identity({ subject: 'CN=DE signer 2' });
+  });
+
+  it('keeps refusing an older list after a load in which the list could not be fetched', async () => {
+    const load = (documents: Record<string, string>, previous?: TrustStore) =>
+      loadTrustedLists({ lotlSigners: [lotlSigner.cert], now: NOW, fetch: fakeFetch({ [EU_LOTL_URL]: lotl(), ...documents }), ...(previous ? { previous } : {}) });
+    const first = await load({ [DE]: national('43', WITHDRAWN) });
+    const missing = await load({}, first);
+    expect(missing.failures.map((f) => f.code)).toEqual(['FETCH_FAILED']);
+    const replay = await load({ [DE]: national('42') }, missing);
+    expect(replay.failures.map((f) => f.code)).toEqual(['LIST_ROLLBACK']);
+    expect(replay.lists).toEqual([]);
+  });
+
+  it('refuses a list with the same sequence number but different content', async () => {
+    const first = await loadTrustedLists({ lotlSigners: [lotlSigner.cert], now: NOW, fetch: fakeFetch({ [EU_LOTL_URL]: lotl(), [DE]: national('43', WITHDRAWN) }) });
+    const swapped = await loadTrustedLists({
+      lotlSigners: [lotlSigner.cert],
+      now: NOW,
+      previous: first,
+      fetch: fakeFetch({ [EU_LOTL_URL]: lotl(), [DE]: national('43', GRANTED) }),
+    });
+    expect(swapped.failures.map((f) => f.code)).toEqual(['LIST_ROLLBACK']);
+    expect(swapped.lists[0]?.providers[0]?.services[0]?.status).toBe(WITHDRAWN);
+  });
+});
