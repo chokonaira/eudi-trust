@@ -57,7 +57,7 @@ check as a bank.
 npm install eudi-trust
 ```
 
-Node.js 20 or newer. Two runtime dependencies: [`xml-crypto`](https://github.com/node-saml/xml-crypto)
+Node.js 22 or newer. Two runtime dependencies: [`xml-crypto`](https://github.com/node-saml/xml-crypto)
 for XML signatures and [`@xmldom/xmldom`](https://github.com/xmldom/xmldom) for parsing. Certificates
 use Node's built-in `crypto.X509Certificate`.
 
