@@ -54,6 +54,8 @@ check as a bank.
 
 ## Install
 
+[![eudi-trust on npm](https://nodei.co/npm/eudi-trust.png?downloads=true&stars=true)](https://www.npmjs.com/package/eudi-trust)
+
 ```sh
 npm install eudi-trust
 ```

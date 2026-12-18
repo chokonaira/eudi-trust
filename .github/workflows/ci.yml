@@ -12,6 +12,9 @@ jobs:
   test:
     name: Node ${{ matrix.node }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # Codecov upload with OpenID Connect, so no upload token is stored
     strategy:
       fail-fast: false
       matrix:
@@ -31,6 +34,6 @@ jobs:
         with:
           files: coverage/lcov.info
           fail_ci_if_error: false
-          token: ${{ secrets.CODECOV_TOKEN }}
+          use_oidc: true
       - run: npm run build
       - run: npm run check:package
