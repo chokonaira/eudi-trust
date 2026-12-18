@@ -26,6 +26,11 @@ export interface ServiceState {
   since: Date;
   /** Certificates that identify the service (X509Certificate in ServiceDigitalIdentity). */
   certificates: X509Certificate[];
+  /**
+   * AdditionalServiceInformation URIs from the service's extensions (clause 5.5.9.4), such as
+   * `http://uri.etsi.org/TrstSvc/TrustedList/SvcInfoExt/ForeSignatures`.
+   */
+  additionalInformation: string[];
 }
 
 /** A trust service as listed by a trusted list (TSPService). */
@@ -75,18 +80,23 @@ function preferEnglish(parent: Element | undefined, local: string): string {
   return text(english ?? names[0]);
 }
 
+/** xsd:dateTime with an explicit time zone, as ETSI TS 119 612 requires UTC times (clause 5.1.4). */
+const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+
 function parseDate(value: string, field: string): Date {
   const date = new Date(value);
-  if (value === '' || Number.isNaN(date.getTime())) {
+  if (!DATE_TIME.test(value) || Number.isNaN(date.getTime())) {
     throw new TrustError('LIST_INVALID', `The trusted list has an invalid ${field}: "${value}".`);
   }
   return date;
 }
 
+/** Exactly one child with this name; none or several is an invalid list. */
 function required(parent: Element, local: string, where: string): Element {
-  const found = child(parent, NS.tsl, local);
-  if (!found) throw new TrustError('LIST_INVALID', `The trusted list has no ${local} in ${where}.`);
-  return found;
+  const found = children(parent, NS.tsl, local);
+  if (found.length === 0) throw new TrustError('LIST_INVALID', `The trusted list has no ${local} in ${where}.`);
+  if (found.length > 1) throw new TrustError('LIST_INVALID', `The trusted list has more than one ${local} in ${where}.`);
+  return found[0]!;
 }
 
 /** Certificates in a ServiceDigitalIdentity / ServiceDigitalIdentities element. */
@@ -132,12 +142,21 @@ function parseState(info: Element, warnings: string[], context: string): Service
   if (!type || !status) {
     throw new TrustError('LIST_INVALID', `A service in ${context} has no type or no status.`);
   }
+  const additionalInformation: string[] = [];
+  const extensions = child(info, NS.tsl, 'ServiceInformationExtensions');
+  for (const extension of extensions ? children(extensions, NS.tsl, 'Extension') : []) {
+    for (const additional of children(extension, NS.tsl, 'AdditionalServiceInformation')) {
+      const uri = text(child(additional, NS.tsl, 'URI'));
+      if (uri) additionalInformation.push(uri);
+    }
+  }
   return {
     type,
     name: preferEnglish(child(info, NS.tsl, 'ServiceName'), 'Name'),
     status,
     since: parseDate(since, 'StatusStartingTime'),
     certificates: certificatesIn(child(info, NS.tsl, 'ServiceDigitalIdentity'), warnings, context),
+    additionalInformation,
   };
 }
 
@@ -161,9 +180,11 @@ export function parseTrustedList(signedXml: string, maxBytes: number): TrustedLi
   }
   const territory = text(required(scheme, 'SchemeTerritory', 'SchemeInformation'));
   const issued = parseDate(text(required(scheme, 'ListIssueDateTime', 'SchemeInformation')), 'ListIssueDateTime');
-  const nextUpdateElement = child(scheme, NS.tsl, 'NextUpdate');
-  const nextUpdateText = text(nextUpdateElement ? child(nextUpdateElement, NS.tsl, 'dateTime') : undefined);
+  // NextUpdate is mandatory; an empty one marks a closed list (clause 5.3.15).
+  const nextUpdateElement = required(scheme, 'NextUpdate', 'SchemeInformation');
+  const nextUpdateText = text(child(nextUpdateElement, NS.tsl, 'dateTime'));
   const nextUpdate = nextUpdateText ? parseDate(nextUpdateText, 'NextUpdate') : null;
+  if (!nextUpdate) warnings.push('The list is closed: its NextUpdate is empty.');
 
   const pointersElement = child(scheme, NS.tsl, 'PointersToOtherTSL');
   const pointers = pointersElement
@@ -193,7 +214,7 @@ export function parseTrustedList(signedXml: string, maxBytes: number): TrustedLi
 
   return {
     territory,
-    type: text(child(scheme, NS.tsl, 'TSLType')),
+    type: text(required(scheme, 'TSLType', 'SchemeInformation')),
     sequenceNumber,
     issued,
     nextUpdate,

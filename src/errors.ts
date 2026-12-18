@@ -10,6 +10,7 @@ export type TrustErrorCode =
   | 'LIST_INVALID'
   | 'LIST_EXPIRED'
   | 'LIST_MISMATCH'
+  | 'LIST_ROLLBACK'
   | 'FETCH_FAILED'
   | 'CERTIFICATE_INVALID'
   | 'OPTIONS_INVALID';

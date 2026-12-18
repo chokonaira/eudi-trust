@@ -42,29 +42,45 @@ export async function identity(options: {
   ca?: boolean;
   notBefore?: Date;
   notAfter?: Date;
+  /** basicConstraints pathLenConstraint. */
+  pathLength?: number;
+  /** Leave out the keyUsage extension. */
+  noKeyUsage?: boolean;
+  /** Extra extensions. */
+  extensions?: x509.Extension[];
+  /** Use these keys instead of new ones (to copy another certificate's public key). */
+  keys?: CryptoKeyPair;
+  /** The hash the issuer signs with. Default SHA-256. */
+  hash?: 'SHA-1' | 'SHA-256';
 }): Promise<Identity> {
   const kind = options.kind ?? 'ec';
-  const keys = (await webcrypto.subtle.generateKey(KEY_PARAMS[kind], true, ['sign', 'verify'])) as CryptoKeyPair;
+  const keys = options.keys ?? ((await webcrypto.subtle.generateKey(KEY_PARAMS[kind], true, ['sign', 'verify'])) as CryptoKeyPair);
   const issuer = options.issuer;
   const ca = options.ca ?? false;
+  const signing = SIGNING[issuer ? issuer.kind : kind];
   const generated = await x509.X509CertificateGenerator.create({
     serialNumber: (serial++).toString(16).padStart(2, '0'),
     subject: options.subject,
     issuer: issuer ? issuer.generated.subject : options.subject,
     notBefore: options.notBefore ?? new Date(NOW.getTime() - 365 * DAY),
     notAfter: options.notAfter ?? new Date(NOW.getTime() + 365 * DAY),
-    signingAlgorithm: SIGNING[issuer ? issuer.kind : kind],
+    signingAlgorithm: options.hash ? { ...signing, hash: options.hash } : signing,
     publicKey: keys.publicKey,
     signingKey: issuer ? issuer.keys.privateKey : keys.privateKey,
     extensions: [
-      new x509.BasicConstraintsExtension(ca, undefined, true),
-      new x509.KeyUsagesExtension(
-        ca ? x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign : x509.KeyUsageFlags.digitalSignature,
-        true,
-      ),
+      new x509.BasicConstraintsExtension(ca, options.pathLength, true),
+      ...(options.noKeyUsage
+        ? []
+        : [
+            new x509.KeyUsagesExtension(
+              ca ? x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign : x509.KeyUsageFlags.digitalSignature,
+              true,
+            ),
+          ]),
+      ...(options.extensions ?? []),
     ],
   });
-  const pkcs8 = Buffer.from(await webcrypto.subtle.exportKey('pkcs8', keys.privateKey)).toString('base64');
+  const pkcs8 = keys.privateKey ? Buffer.from(await webcrypto.subtle.exportKey('pkcs8', keys.privateKey)).toString('base64') : '';
   const privatePem = `-----BEGIN PRIVATE KEY-----\n${pkcs8.match(/.{1,64}/g)!.join('\n')}\n-----END PRIVATE KEY-----\n`;
   const certPem = generated.toString('pem');
   return {
