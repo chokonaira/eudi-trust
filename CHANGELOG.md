@@ -3,6 +3,16 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/);
 during 0.x, minor versions may change the API.
 
+## 0.1.1 (2026-12-19)
+
+No code changes.
+
+- The README links to the playground at [eudi-trust.vercel.app](https://eudi-trust.vercel.app),
+  which checks any certificate against the live EU trusted lists with this library.
+- Releases are built by GitHub Actions and published through npm trusted publishing (OpenID
+  Connect) with provenance; each version is staged and released only after a maintainer approves it
+  with two-factor authentication. No npm token is stored.
+
 ## 0.1.0 (2026-12-18)
 
 First preview.
