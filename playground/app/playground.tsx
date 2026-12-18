@@ -5,6 +5,7 @@ import type { StatusResponse } from './api/status/route';
 import type { VerifyResponse } from './api/verify/route';
 import type { CertificateSummary } from '../lib/input';
 import { highlightJson, highlightTs } from '../lib/highlight';
+import { FIXED_EXAMPLES, SELF_SIGNED_EXAMPLE, type Example } from '../lib/examples';
 import { FAILURE_HELP, countryName, serviceTypeName, statusName } from '../lib/labels';
 
 type ServiceTypeKey = 'caQc' | 'caPkc' | 'tsaQtst' | 'any';
@@ -23,20 +24,7 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'code', label: 'verify.ts' },
 ];
 
-/** A self-signed CA made for this page: on no EU list, so it is never trusted. */
-const SELF_SIGNED = `-----BEGIN CERTIFICATE-----
-MIICAzCCAamgAwIBAgIUDilILpykeihBN3IMO8msiAf2ybEwCgYIKoZIzj0EAwIw
-TzELMAkGA1UEBhMCREUxGjAYBgNVBAoMEUV4YW1wbGUgU2hvcCBHbWJIMSQwIgYD
-VQQDDBtFeGFtcGxlIFNob3Agc2VsZi1zaWduZWQgQ0EwHhcNMjYxMjE4MjI0OTM2
-WhcNMzYxMjE1MjI0OTM2WjBPMQswCQYDVQQGEwJERTEaMBgGA1UECgwRRXhhbXBs
-ZSBTaG9wIEdtYkgxJDAiBgNVBAMMG0V4YW1wbGUgU2hvcCBzZWxmLXNpZ25lZCBD
-QTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABCbVD0qHgQAM6x5KuFvrveAeFWfh
-ROQYtmaFzuQDzytvR8Wc1AHCSkdPxM5l94YaPwUSOcy/uDmnzGCdAdghyRmjYzBh
-MB0GA1UdDgQWBBSLfdV+45ozqDJ0oVzvvy/GvRqieDAfBgNVHSMEGDAWgBSLfdV+
-45ozqDJ0oVzvvy/GvRqieDAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIB
-BjAKBggqhkjOPQQDAgNIADBFAiAB97bOu1I+rakwuZxPDNHuSBNLVhTqDwq0R3jk
-4x/u0QIhAOHsvXF6TC3pd0jfvfg/P5oSr4MxSnN71f/E39GopDJ4
------END CERTIFICATE-----`;
+
 
 const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const timeFormat = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
@@ -122,13 +110,13 @@ export function Playground({ version }: { version: string }) {
     [serviceType, at],
   );
 
-  const loadExample = (text: string) => {
-    setPem(text);
-    setServiceType('caQc');
+  const loadExample = (example: Pick<Example, 'pem' | 'serviceType'>) => {
+    setPem(example.pem);
+    setServiceType(example.serviceType);
     setAt('');
     setTab('result');
     if (gutterRef.current) gutterRef.current.scrollTop = 0;
-    void check(text, 'caQc', '');
+    void check(example.pem, example.serviceType, '');
   };
 
   const readFile = async (file: File) => {
@@ -265,24 +253,37 @@ if (result.trusted) {
             Examples
           </span>
           <ul aria-labelledby="examples-label">
+            {FIXED_EXAMPLES.map((example) => (
+              <li key={example.label}>
+                <button type="button" onClick={() => loadExample(example)} disabled={checking} title={example.title}>
+                  <span className="flag">{example.flag}</span>
+                  {example.label}
+                </button>
+              </li>
+            ))}
             {status
-              ? status.samples.map((s) => (
-                  <li key={s.territory}>
-                    <button type="button" onClick={() => loadExample(s.pem)} disabled={checking}>
-                      <span className="flag">{s.territory}</span>
-                      {s.provider}
+              ? status.samples.map((sample) => (
+                  <li key={sample.territory}>
+                    <button
+                      type="button"
+                      onClick={() => loadExample({ pem: sample.pem, serviceType: 'caQc' })}
+                      disabled={checking}
+                      title={`A CA certificate that ${countryName(sample.territory)} lists directly`}
+                    >
+                      <span className="flag">{sample.territory}</span>
+                      {sample.provider}
                     </button>
                   </li>
                 ))
-              : [0, 1, 2].map((i) => (
+              : [0, 1].map((i) => (
                   <li key={i}>
                     <span className="example-placeholder" aria-hidden="true" />
                   </li>
                 ))}
             <li>
-              <button type="button" onClick={() => loadExample(SELF_SIGNED)} disabled={checking}>
-                <span className="flag none">–</span>
-                Self-signed, on no list
+              <button type="button" onClick={() => loadExample(SELF_SIGNED_EXAMPLE)} disabled={checking} title={SELF_SIGNED_EXAMPLE.title}>
+                <span className="flag none">{SELF_SIGNED_EXAMPLE.flag}</span>
+                {SELF_SIGNED_EXAMPLE.label}
               </button>
             </li>
           </ul>

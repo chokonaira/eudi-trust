@@ -125,7 +125,7 @@ export type ServiceTypeKey = keyof typeof SERVICE_TYPES | 'any';
 
 /** Real listed CA certificates to try, one per country, valid today and under a granted service. */
 export function samples(store: TrustStore, now: Date): Array<{ territory: string; provider: string; pem: string }> {
-  const wanted = ['DE', 'FR', 'IT', 'ES', 'AT', 'NL'];
+  const wanted = ['DE', 'IT', 'ES', 'AT', 'NL', 'FR'];
   const picked = new Map<string, { territory: string; provider: string; pem: string }>();
   for (const { service, state } of store.services({ serviceTypes: [SERVICE_TYPE.caQc], statuses: [SERVICE_STATUS.granted], at: now })) {
     if (!wanted.includes(service.territory) || picked.has(service.territory)) continue;
@@ -135,5 +135,5 @@ export function samples(store: TrustStore, now: Date): Array<{ territory: string
     if (!certificate) continue;
     picked.set(service.territory, { territory: service.territory, provider: service.providerName, pem: certificate.toString() });
   }
-  return wanted.flatMap((t) => (picked.has(t) ? [picked.get(t)!] : [])).slice(0, 3);
+  return wanted.flatMap((t) => (picked.has(t) ? [picked.get(t)!] : [])).slice(0, 2);
 }
