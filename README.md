@@ -13,6 +13,9 @@
 Check EU trusted lists and certificate chains in TypeScript, for services that accept the
 [EU Digital Identity Wallet](https://ec.europa.eu/digital-building-blocks/sites/display/EUDIGITALIDENTITYWALLET).
 
+**Try it in your browser:** [eudi-trust.vercel.app](https://eudi-trust.vercel.app) checks any
+certificate against the live EU trusted lists with this library ([source](playground)).
+
 ```ts
 import { loadTrustedLists, SERVICE_TYPE } from 'eudi-trust';
 
