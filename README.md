@@ -2,7 +2,6 @@
 
 [![CI](https://github.com/chokonaira/eudi-trust/actions/workflows/ci.yml/badge.svg)](https://github.com/chokonaira/eudi-trust/actions/workflows/ci.yml)
 [![EU lists](https://github.com/chokonaira/eudi-trust/actions/workflows/live.yml/badge.svg)](https://github.com/chokonaira/eudi-trust/actions/workflows/live.yml)
-[![codecov](https://codecov.io/gh/chokonaira/eudi-trust/graph/badge.svg)](https://codecov.io/gh/chokonaira/eudi-trust)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 [![npm](https://img.shields.io/npm/v/eudi-trust)](https://www.npmjs.com/package/eudi-trust)
