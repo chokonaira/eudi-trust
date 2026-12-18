@@ -31,6 +31,7 @@ export const COUNTRIES: Record<string, string> = {
   SE: 'Sweden',
   SI: 'Slovenia',
   SK: 'Slovakia',
+  UK: 'United Kingdom',
 };
 
 export function countryName(code: string): string {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import type { StatusResponse } from './api/status/route';
 import type { VerifyResponse } from './api/verify/route';
 import type { CertificateSummary } from '../lib/input';
@@ -71,6 +71,7 @@ export function Playground({ version }: { version: string }) {
   const [mac, setMac] = useState(false);
 
   const outputRef = useRef<HTMLDivElement>(null);
+  const outputScrollRef = useRef<HTMLDivElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Record<Tab, HTMLButtonElement | null>>({ result: null, json: null, code: null });
 
@@ -106,6 +107,7 @@ export function Playground({ version }: { version: string }) {
         const body = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(body.message ?? 'The check failed. Try again.');
         setResult(body);
+        if (outputScrollRef.current) outputScrollRef.current.scrollTop = 0;
       } catch (e) {
         setError(e instanceof Error && e.message !== 'Failed to fetch' ? e.message : 'The check could not reach the server. Try again.');
       } finally {
@@ -194,7 +196,11 @@ if (result.trusted) {
         <h2 id="lists-heading" className="visually-hidden">
           National trusted lists, live
         </h2>
-        <ul className="countries" aria-busy={!status && !statusError}>
+        <ul
+          className="countries"
+          aria-busy={!status && !statusError}
+          style={{ '--half': Math.ceil((status?.countries.length ?? 30) / 2) } as CSSProperties}
+        >
           {status
             ? status.countries.map((c) => (
                 <li key={c.territory}>
@@ -394,7 +400,7 @@ if (result.trusted) {
                 </button>
               ))}
             </div>
-            <div className="output" role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} aria-live="polite" aria-busy={checking}>
+            <div className="output" ref={outputScrollRef} role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} aria-live="polite" aria-busy={checking}>
               {tab === 'result' ? (
                 error ? (
                   <Verdict kind="error" title="Could not check">

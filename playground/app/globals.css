@@ -171,7 +171,7 @@ main,
 
 .countries {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 6px;
   margin: 0 0 12px;
   padding: 0;
@@ -974,7 +974,7 @@ span.tab {
   }
 
   .countries {
-    grid-template-columns: repeat(10, minmax(0, 1fr));
+    grid-template-columns: repeat(var(--half, 15), minmax(0, 1fr));
   }
 
   .bar nav a {
@@ -1020,12 +1020,6 @@ span.tab {
 }
 
 /* Desktop: editor and output side by side */
-
-@media (min-width: 760px) {
-  .countries {
-    grid-template-columns: repeat(15, minmax(0, 1fr));
-  }
-}
 
 @media (min-width: 1024px) {
   .panes {
