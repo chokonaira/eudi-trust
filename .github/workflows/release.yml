@@ -1,11 +1,11 @@
 name: Release
 
 # When a GitHub release is published, run every check and stage the package on npm with
-# provenance. Staged publishing needs no 2FA here; a maintainer then approves the staged
-# version on npmjs.com with 2FA before anyone can install it.
-# https://docs.npmjs.com/staged-publishing
-# Needs the repository secret NPM_TOKEN (an npm granular access token with write access; it
-# does not need to bypass 2FA).
+# provenance. A maintainer then approves the staged version on npmjs.com with 2FA before
+# anyone can install it. https://docs.npmjs.com/staged-publishing
+# There is no npm token: npm trusts this workflow file in this repository through OpenID
+# Connect, and that trust allows staging only, not direct publishing.
+# https://docs.npmjs.com/trusted-publishers
 on:
   release:
     types: [published]
@@ -31,5 +31,3 @@ jobs:
       - name: Check the release tag matches package.json
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
       - run: npm stage publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
