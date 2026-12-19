@@ -3,6 +3,12 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/);
 during 0.x, minor versions may change the API.
 
+## 0.1.2 (2026-12-19)
+
+No code changes.
+
+- The npm page now shows the same README as GitHub, with the npm card under the badges.
+
 ## 0.1.1 (2026-12-19)
 
 No code changes.
