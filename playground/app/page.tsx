@@ -12,7 +12,7 @@ export default function Page() {
           eudi-trust <span>playground</span>
         </a>
         <nav aria-label="Project">
-          <a href={`${REPO}#readme`}>Docs</a>
+          <a href={`${REPO}#install`}>Docs</a>
           <a href="https://www.npmjs.com/package/eudi-trust">npm</a>
           <a href={REPO}>GitHub</a>
         </nav>
