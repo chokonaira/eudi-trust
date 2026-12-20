@@ -579,9 +579,33 @@ describe('second review: rollback across loads', () => {
     const first = await load({ [DE]: national('43', WITHDRAWN) });
     const missing = await load({}, first);
     expect(missing.failures.map((f) => f.code)).toEqual(['FETCH_FAILED']);
+    // The list from the first load is kept while it is current, so the withdrawal stays visible.
+    expect(missing.failures).toEqual([expect.objectContaining({ code: 'FETCH_FAILED', kept: true })]);
+    expect(missing.lists[0]?.providers[0]?.services[0]?.status).toBe(WITHDRAWN);
     const replay = await load({ [DE]: national('42') }, missing);
     expect(replay.failures.map((f) => f.code)).toEqual(['LIST_ROLLBACK']);
-    expect(replay.lists).toEqual([]);
+    expect(replay.lists[0]?.sequenceNumber).toBe(43);
+    expect(replay.lists[0]?.providers[0]?.services[0]?.status).toBe(WITHDRAWN);
+  });
+
+  it('keeps the previous list while it is current when a country fails to load, and drops it once expired', async () => {
+    const shortLived = sign(
+      listXml({ territory: 'DE', sequence: '43', nextUpdate: '2027-01-15T00:00:00Z', providers: [{ name: 'DE', services: [{ certs: [root.certB64] }] }] }),
+      deSigner,
+    );
+    const load = (documents: Record<string, string>, now: Date, previous?: TrustStore) =>
+      loadTrustedLists({ lotlSigners: [lotlSigner.cert], now, fetch: fakeFetch({ [EU_LOTL_URL]: lotl(), ...documents }), ...(previous ? { previous } : {}) });
+    const first = await load({ [DE]: shortLived }, NOW);
+
+    const down = await load({}, NOW, first);
+    expect(down.lists.map((l) => l.territory)).toEqual(['DE']);
+    expect(down.failures).toEqual([expect.objectContaining({ territory: 'DE', code: 'FETCH_FAILED', kept: true })]);
+
+    // Once the kept list is past its NextUpdate, it is no longer kept.
+    const afterExpiry = await load({}, new Date('2027-02-01T00:00:00Z'), down);
+    expect(afterExpiry.lists).toEqual([]);
+    expect(afterExpiry.failures).toEqual([expect.objectContaining({ territory: 'DE', code: 'FETCH_FAILED' })]);
+    expect(afterExpiry.failures[0]?.kept).toBeUndefined();
   });
 
   it('refuses a list with the same sequence number but different content', async () => {

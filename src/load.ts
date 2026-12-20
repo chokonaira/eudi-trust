@@ -64,6 +64,9 @@ export interface LoadOptions extends VerifyListOptions {
    * The store from your previous load. A list older than the one it holds for the same
    * territory (a lower sequence number) is refused as `LIST_ROLLBACK` and the newer one is
    * kept, so an attacker who replays an old, validly signed list cannot hide a withdrawal.
+   * When a country's list cannot be loaded this time for any other reason (its server is down,
+   * say), the list from the previous load is kept while it is still current, and the failure
+   * is still reported, with `kept: true`.
    */
   previous?: TrustStore;
 }
@@ -74,6 +77,8 @@ export interface ListFailure {
   location: string;
   code: TrustErrorCode;
   message: string;
+  /** True when the list from the previous load was kept instead, because it is still current. */
+  kept?: boolean;
 }
 
 const MAX_REDIRECTS = 5;
@@ -286,11 +291,13 @@ export async function loadTrustedLists(options: LoadOptions): Promise<TrustStore
       lists.push(outcome.list);
       continue;
     }
-    failures.push(outcome.failure);
-    // A replayed older list must not erase the newer one: keep what was loaded before, while it
-    // is still current.
-    const kept = outcome.failure.code === 'LIST_ROLLBACK' ? previousLists.get(outcome.failure.territory.toUpperCase()) : undefined;
-    if (kept && (options.acceptExpired || !kept.nextUpdate || kept.nextUpdate.getTime() >= now.getTime())) lists.push(kept);
+    // Whatever went wrong this time (a server that does not answer, a replayed older list, a
+    // broken signature), the list loaded before still stands while it is current: dropping it
+    // would make its services look unlisted and could hide a withdrawal.
+    const previous = previousLists.get(outcome.failure.territory.toUpperCase());
+    const keep = previous && (options.acceptExpired || !previous.nextUpdate || previous.nextUpdate.getTime() >= now.getTime());
+    if (keep) lists.push(previous);
+    failures.push(keep ? { ...outcome.failure, kept: true } : outcome.failure);
   }
   // The marks carry forward for every territory, also those that failed this time.
   return new TrustStore(lists, { lotl, failures, marks });

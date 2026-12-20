@@ -149,8 +149,8 @@ your certificate chain ──path building, signatures, validity──▶ listed
 
 Loads the EU trusted lists with the trust root from the Official Journal: it fetches the LOTL, keeps
 the signer certificates the LOTL names that are also in the notice, and loads everything with
-`loadTrustedLists`. `trustRoot` says which notice was used and how many of its certificates sign the
-LOTL. It takes the options of `loadTrustedLists` except `lotlSigners` and `lotlUrl`, plus
+`loadTrustedLists`. `trustRoot` says which notice was used and how many of the certificates the LOTL
+names as its signers are also in that notice. It takes the options of `loadTrustedLists` except `lotlSigners` and `lotlUrl`, plus
 `officialJournal` (default `OFFICIAL_JOURNAL`): a newer notice, `{ reference, url, fingerprints }`.
 
 When the Commission moves to new signing certificates, the call rejects with `SIGNATURE_UNTRUSTED`
@@ -171,7 +171,7 @@ the live LOTL, so a new version follows soon after a change.
 | `timeoutMs` | 30 000 | Timeout per request. |
 | `concurrency` | 6 | National lists fetched at once. |
 | `fetch` | global `fetch` | Your own fetch, for proxies, caching or tests. |
-| `previous` | none | The store from your last load. A list older than the newest seen for its territory, or with the same sequence number but different content, is refused as `LIST_ROLLBACK`, and the newer one is kept while it is current. The newest sequence number per territory (`store.marks`) carries forward from load to load, also through loads in which a list could not be fetched. |
+| `previous` | none | The store from your last load. A list older than the newest seen for its territory, or with the same sequence number but different content, is refused as `LIST_ROLLBACK`. When a country's list fails this time, for that or any other reason, its list from the previous load is kept while it is still current, and the failure is reported with `kept: true`. The newest sequence number per territory (`store.marks`) carries forward from load to load, also through loads in which a list could not be fetched. |
 
 The LOTL must load, or the call rejects with a `TrustError`. National lists that fail are listed in
 `store.failures` with a `code` and a `message`.

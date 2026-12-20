@@ -3,6 +3,14 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/);
 during 0.x, minor versions may change the API.
 
+## 0.2.1 (2026-12-20)
+
+- When you reload with `previous` and a country's list cannot be loaded (its server is down, for
+  example), the list from the previous load is now kept while it is still current, instead of
+  dropping out until the next reload. The failure is still reported, with `kept: true`. Before,
+  this only happened for a replayed older list.
+- `loadEuTrustedLists` always verifies the EU LOTL, even if a JavaScript caller passes `lotlUrl`.
+
 ## 0.2.0 (2026-12-20)
 
 - `loadEuTrustedLists()` loads the EU trusted lists with the trust root from the Official Journal

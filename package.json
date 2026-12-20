@@ -1,6 +1,6 @@
 {
   "name": "eudi-trust",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Check EU trusted lists (ETSI TS 119 612) and certificate chains for relying parties of the EU Digital Identity Wallet. TypeScript, no server, Apache-2.0.",
   "keywords": [
     "eudi",

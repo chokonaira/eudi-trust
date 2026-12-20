@@ -81,7 +81,21 @@ describe('loadEuTrustedLists', () => {
       now: NOW,
     });
     await expect(attempt).rejects.toBeInstanceOf(TrustError);
-    await expect(attempt).rejects.not.toMatchObject({ code: 'OPTIONS_INVALID' });
+    await expect(attempt).rejects.toMatchObject({ code: 'SIGNATURE_UNTRUSTED' });
+  });
+
+  it('verifies the EU LOTL even if a JavaScript caller passes lotlUrl', async () => {
+    const calls: string[] = [];
+    const notice = { reference: 'TEST/1', url: 'https://example.test/notice', fingerprints: [fingerprint(pinnedSigner)] };
+    const options = {
+      officialJournal: notice,
+      lotlUrl: 'https://evil.example.test/lotl.xml',
+      fetch: fakeFetch({ [EU_LOTL_URL]: lotl(pinnedSigner, [pinnedSigner]), [DE]: de() }, calls),
+      now: NOW,
+    } as Parameters<typeof loadEuTrustedLists>[0];
+    const { store } = await loadEuTrustedLists(options);
+    expect(store.lotl?.territory).toBe('EU');
+    expect(calls).not.toContain('https://evil.example.test/lotl.xml');
   });
 
   it('rejects a notice without valid fingerprints', async () => {

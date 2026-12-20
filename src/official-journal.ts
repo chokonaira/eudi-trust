@@ -98,7 +98,9 @@ export async function loadEuTrustedLists(options: EuLoadOptions = {}): Promise<E
 
   // Serve the LOTL from memory so it is downloaded once.
   const cached: FetchLike = async (url, init) => (url === EU_LOTL_URL ? new Response(lotlXml, { status: 200 }) : fetchFn(url, init));
-  const { officialJournal: _notice, ...rest } = options;
-  const store = await loadTrustedLists({ ...rest, lotlSigners: signers, fetch: cached });
+  // lotlUrl is not an option here, but a JavaScript caller could still pass it; the LOTL whose
+  // signers were filtered is the one that must be verified.
+  const { officialJournal: _notice, lotlUrl: _url, ...rest } = options as EuLoadOptions & { lotlUrl?: string };
+  const store = await loadTrustedLists({ ...rest, lotlSigners: signers, fetch: cached, lotlUrl: EU_LOTL_URL });
   return { store, trustRoot: { reference: notice.reference, url: notice.url, signers: signers.length } };
 }
