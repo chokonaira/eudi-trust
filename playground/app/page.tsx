@@ -1,22 +1,14 @@
 import pkg from 'eudi-trust/package.json';
 import { OFFICIAL_JOURNAL } from '../lib/trust';
 import { Playground } from './playground';
+import { SiteHeader } from './site-header';
 
 const REPO = 'https://github.com/chokonaira/eudi-trust';
 
 export default function Page() {
   return (
     <>
-      <header className="bar">
-        <a className="wordmark" href={REPO}>
-          eudi-trust <span>playground</span>
-        </a>
-        <nav aria-label="Project">
-          <a href={`${REPO}#install`}>Docs</a>
-          <a href="https://www.npmjs.com/package/eudi-trust">npm</a>
-          <a href={REPO}>GitHub</a>
-        </nav>
-      </header>
+      <SiteHeader active="playground" />
 
       <main>
         <section className="intro">
@@ -47,7 +39,7 @@ export default function Page() {
             </li>
             <li>
               Revocation (CRL and OCSP) is not checked yet, and neither are wallet credentials themselves. The{' '}
-              <a href={`${REPO}#what-is-not-covered-yet`}>README lists what is not covered</a>.
+              <a href="/docs#what-is-not-covered-yet">docs list what is not covered</a>.
             </li>
           </ol>
         </section>

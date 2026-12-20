@@ -161,10 +161,10 @@ export function Playground({ version }: { version: string }) {
     if (option.constant) options.push(`  serviceTypes: [${option.constant}],`);
     if (at) options.push(`  at: new Date('${at}T12:00:00Z'),`);
     const call = options.length ? `const result = await store.verifyChain(chain, {\n${options.join('\n')}\n});` : 'const result = await store.verifyChain(chain);';
-    return `import { loadTrustedLists, SERVICE_TYPE } from 'eudi-trust';
+    return `import { loadEuTrustedLists, SERVICE_TYPE } from 'eudi-trust';
 
-// The six LOTL signing certificates from the Official Journal, notice ${status?.trustRoot.reference ?? 'C/2026/1944'}
-const store = await loadTrustedLists({ lotlSigners: OFFICIAL_JOURNAL_CERTIFICATES });
+// Trust starts at the LOTL signing certificates in Official Journal notice ${status?.trustRoot.reference ?? 'C/2026/1944'}
+const { store } = await loadEuTrustedLists();
 
 // chain: your certificate first, then any intermediate CAs (PEM, DER or X509Certificate)
 ${call}

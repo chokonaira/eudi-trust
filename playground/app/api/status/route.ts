@@ -1,6 +1,6 @@
 import { after } from 'next/server';
 import { LIST_TYPE } from 'eudi-trust';
-import { OFFICIAL_JOURNAL, getStore, samples } from '../../../lib/trust';
+import { getStore, samples } from '../../../lib/trust';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -64,7 +64,7 @@ export async function GET(): Promise<Response> {
             nextUpdate: store.lotl.nextUpdate?.toISOString() ?? null,
           }
         : null,
-      trustRoot: { reference: OFFICIAL_JOURNAL.reference, url: OFFICIAL_JOURNAL.url, signers: loaded.signers },
+      trustRoot: loaded.trustRoot,
       countries,
       services: store.allServices().length,
       samples: samples(store, now),

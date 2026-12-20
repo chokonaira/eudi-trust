@@ -66,5 +66,10 @@ export function fixtureStore(dir: string): Loaded {
     code: 'FETCH_FAILED' as const,
     message: 'The server did not answer within 20 seconds.',
   }));
-  return { store: new TrustStore(lists, { lotl, failures }), loadedAt: now, loadMs: 0, signers: 6 };
+  return {
+    store: new TrustStore(lists, { lotl, failures }),
+    loadedAt: now,
+    loadMs: 0,
+    trustRoot: { reference: 'C/2026/1944', url: 'https://eur-lex.europa.eu/eli/C/2026/1944/oj/eng', signers: 6 },
+  };
 }
