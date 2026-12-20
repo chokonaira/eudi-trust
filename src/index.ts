@@ -1,5 +1,7 @@
 export { loadTrustedLists, verifyTrustedList, fetchText } from './load.js';
 export type { LoadOptions, VerifyListOptions, ListFailure, FetchLike } from './load.js';
+export { loadEuTrustedLists, OFFICIAL_JOURNAL } from './official-journal.js';
+export type { EuLoadOptions, EuTrustedLists, OfficialJournalNotice } from './official-journal.js';
 export { TrustStore, stateAt } from './store.js';
 export type { ChainResult, ChainFailureCode, TrustAnchor, ServiceFilter, VerifyChainOptions, ListMark } from './store.js';
 export { parseTrustedList, isXmlPointer } from './trusted-list.js';

@@ -4,7 +4,9 @@ import {
   LIST_TYPE,
   SERVICE_TYPE,
   fetchText,
+  loadEuTrustedLists,
   loadTrustedLists,
+  OFFICIAL_JOURNAL,
   parseTrustedList,
   verifyTrustedList,
 } from '../../src/index.js';
@@ -63,5 +65,14 @@ describe('live EU trusted lists', () => {
     for (const line of refused.slice(0, 20)) console.log(`Refused ${line}`);
     expect(checked).toBeGreaterThan(100);
     expect(refused).toEqual([]);
+  });
+
+  it('loads with the trust root from the Official Journal notice this version pins', async () => {
+    // Fails when the Commission has moved to signing certificates that are not in the notice
+    // eudi-trust pins: then OFFICIAL_JOURNAL needs the new notice.
+    const { store, trustRoot } = await loadEuTrustedLists({ timeoutMs: 60_000, concurrency: 12 });
+    console.log(`Official Journal ${trustRoot.reference}: ${trustRoot.signers} of ${OFFICIAL_JOURNAL.fingerprints.length} pinned certificates sign the LOTL`);
+    expect(trustRoot.signers).toBeGreaterThan(0);
+    expect(store.lists.length).toBeGreaterThanOrEqual(23);
   });
 });

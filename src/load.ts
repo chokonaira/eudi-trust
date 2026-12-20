@@ -157,11 +157,12 @@ function describeFetchError(error: unknown, timeoutMs: number): string {
   return 'unknown network error';
 }
 
-const MAX_BYTES_LIMIT = 1024 * 1024 * 1024;
-const MAX_TIMEOUT_MS = 10 * 60 * 1000;
+export const MAX_BYTES_LIMIT = 1024 * 1024 * 1024;
+export const MAX_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_CONCURRENCY = 64;
 
-function positiveInteger(value: number | undefined, fallback: number, name: string, max: number): number {
+/** @internal */
+export function positiveInteger(value: number | undefined, fallback: number, name: string, max: number): number {
   if (value === undefined) return fallback;
   if (!Number.isInteger(value) || value <= 0 || value > max) {
     throw new TrustError('OPTIONS_INVALID', `options.${name} must be a whole number from 1 to ${max}.`);

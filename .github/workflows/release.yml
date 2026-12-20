@@ -16,6 +16,8 @@ permissions:
 
 jobs:
   publish:
+    # Library releases are tagged vX.Y.Z; the MCP server has its own workflow (mcp-vX.Y.Z).
+    if: startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

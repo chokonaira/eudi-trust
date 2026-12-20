@@ -3,6 +3,18 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/);
 during 0.x, minor versions may change the API.
 
+## 0.2.0 (2026-12-20)
+
+- `loadEuTrustedLists()` loads the EU trusted lists with the trust root from the Official Journal
+  in one call. eudi-trust now pins the six LOTL signing certificates of notice C/2026/1944
+  (`OFFICIAL_JOURNAL`) and accepts a LOTL only when one of them signs it. Pass `officialJournal`
+  to use a newer notice.
+- The daily check against the live EU lists also checks the pinned notice.
+- There is now an MCP server, [eudi-trust-mcp](mcp), built on this release, so AI assistants and
+  agents can run the same checks.
+
+`loadTrustedLists` is unchanged.
+
 ## 0.1.2 (2026-12-19)
 
 No code changes.
