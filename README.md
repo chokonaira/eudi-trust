@@ -57,7 +57,7 @@ list per country. Reading them correctly means verifying XML signatures, followi
 the EU list to each national list, reading service histories, and building certificate paths.
 
 Large vendors and the Commission's own Java library ([DSS](https://ec.europa.eu/digital-building-blocks/sites/display/DIGITAL/Digital+Signature+Service+-++DSS))
-do this. `eudi-trust` does it for the JavaScript and TypeScript world in a small, dependency-light
+do the whole job. `eudi-trust` does it for the JavaScript and TypeScript world in a small, dependency-light
 package with no server to run, so a small shop, a club or a public-interest site can make the same
 check as a bank.
 
@@ -354,9 +354,13 @@ npm run check          # type check, tests, build and package checks
 - [eudi-lib-kmp-etsi-1196x2](https://github.com/eu-digital-identity-wallet/eudi-lib-kmp-etsi-1196x2),
   the EUDI Wallet reference implementation's Kotlin library for verifying certificate chains with
   TS 119 602 and TS 119 612 lists. `eudi-trust` does the same job for JavaScript and TypeScript.
-- [OpenWallet Foundation](https://github.com/openwallet-foundation) TypeScript libraries for SD-JWT,
-  OpenID4VC and DCQL, which handle credential formats and protocols; `eudi-trust` handles the trust
-  decision that sits under them.
+- [identity-common-ts](https://github.com/openwallet-foundation-labs/identity-common-ts), the
+  OpenWallet Foundation's TypeScript monorepo, which is moving to LF Decentralized Trust. Its
+  `@owf/eudi-tl` and `@owf/eudi-lote` packages parse and verify TS 119 612 trusted lists and
+  TS 119 602 LoTEs and give you the trust anchors. `eudi-trust` covers the steps after that:
+  fetching and refreshing the lists, building the certificate path to a listed service, and
+  checking that service's status at the time you ask about. The same repository has the SD-JWT,
+  OpenID4VC and DCQL libraries for credential formats and protocols.
 
 ## Roadmap
 
@@ -367,7 +371,8 @@ npm run check          # type check, tests, build and package checks
    chain behind them.
 4. Signed results from the MCP server, so there is a record of exactly what was checked and when.
 5. Pivot LOTL support and XAdES qualifying properties.
-6. Adapters for the OpenWallet Foundation libraries, and a test trust setup for developers.
+6. Working with identity-common-ts (`@owf/eudi-tl`, `@owf/eudi-lote`), and a test trust setup for
+   developers.
 7. An independent security review before 1.0.
 
 ## Contributing
