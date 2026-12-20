@@ -27,6 +27,16 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-          cache-dependency-path: mcp/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            mcp/package-lock.json
+      - name: Build the library in this commit
+        working-directory: .
+        run: |
+          npm ci
+          npm run build
+          npm pack --pack-destination "$RUNNER_TEMP"
       - run: npm ci
+      - name: Test against the library in this commit
+        run: npm install --no-save "$RUNNER_TEMP"/eudi-trust-*.tgz
       - run: npm run check

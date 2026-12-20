@@ -42,13 +42,42 @@ export function readCertificates(text: string): X509Certificate[] {
   });
 }
 
-/** Read an ISO 8601 date ("2026-12-18", noon UTC) or date-time; undefined means now. */
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/** Whether year, month and day name a real calendar day (no 30 February). */
+function realDay(year: number, month: number, day: number): boolean {
+  const d = new Date(Date.UTC(year, month - 1, day));
+  return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
+}
+
+/**
+ * Read the time a question is about. Accepts an ISO 8601 date ("2026-12-18", read as 12:00 UTC
+ * that day) or a date-time with a time zone ("2026-12-18T09:30:00Z", "2026-12-18T10:30:00+01:00").
+ * A date-time without a time zone is refused, because it would mean different moments on different
+ * servers. Undefined or empty means now.
+ */
 export function readTime(value: string | undefined): Date {
   if (value === undefined || value.trim() === '') return new Date();
   const text = value.trim();
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(`${text}T12:00:00Z`) : new Date(text);
-  if (!/^\d{4}-\d{2}-\d{2}/.test(text) || Number.isNaN(date.getTime())) {
-    throw new InputError(`"${text.slice(0, 40)}" is not an ISO 8601 date or date-time, such as 2026-12-18 or 2026-12-18T09:30:00Z.`);
+  const bad = () =>
+    new InputError(
+      `"${text.slice(0, 40)}" is not a date this server reads. Use an ISO 8601 date such as 2026-12-18 (read as 12:00 UTC), ` +
+        'or a date-time with a time zone such as 2026-12-18T09:30:00Z or 2026-12-18T10:30:00+01:00.',
+    );
+  const dateOnly = DATE_ONLY.exec(text);
+  const dateTime = dateOnly ? null : DATE_TIME.exec(text);
+  const parts = dateOnly ?? dateTime;
+  if (!parts) throw bad();
+  const [year, month, day] = [Number(parts[1]), Number(parts[2]), Number(parts[3])];
+  if (!realDay(year, month, day)) throw bad();
+  if (dateTime) {
+    const [hour, minute, second] = [Number(dateTime[4]), Number(dateTime[5]), Number(dateTime[6] ?? 0)];
+    if (hour > 23 || minute > 59 || second > 59) throw bad();
+    const offset = dateTime[7]!;
+    if (offset !== 'Z' && (Number(offset.slice(1, 3)) > 14 || Number(offset.slice(4, 6)) > 59)) throw bad();
   }
+  const date = dateOnly ? new Date(Date.UTC(year, month - 1, day, 12)) : new Date(text);
+  if (Number.isNaN(date.getTime())) throw bad();
   return date;
 }

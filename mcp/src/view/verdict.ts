@@ -32,6 +32,7 @@ interface Verdict {
   path: string[];
   certificates: Given[];
   detail: string | null;
+  warnings?: string[];
   lists: { loadedAt: string; trustRoot: { reference: string } };
 }
 
@@ -110,6 +111,15 @@ function render(v: Verdict): void {
       note.append('Certificate given: ', el('q', undefined, v.certificates[0].certificateText.subject), '. This text comes from the certificate itself.');
       main.append(note);
     }
+  }
+
+  if (v.warnings?.length) {
+    const box = el('div', 'warn');
+    box.append(el('strong', undefined, 'Keep in mind'));
+    const list = el('ul');
+    for (const warning of v.warnings) list.append(el('li', undefined, warning));
+    box.append(list);
+    main.append(box);
   }
 
   const footer = el('footer');

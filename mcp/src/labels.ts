@@ -64,7 +64,7 @@ export function statusName(uri: string): string {
 export const FAILURE_EXPLANATIONS: Record<string, string> = {
   CHAIN_EMPTY: 'No certificate was given.',
   TOO_MANY_CERTIFICATES: 'The chain has more certificates than eudi-trust accepts.',
-  NO_CANDIDATES: 'No trust service on the EU lists matches the service type, country, status and time asked about.',
+  NO_CANDIDATES: 'No trust service on the EU lists matches the service type, country, status and time asked about. Statuses used before eIDAS took effect in July 2016 (such as "under supervision") are not recognised.',
   CERT_NOT_VALID_AT_TIME: 'A certificate in the chain is expired or not yet valid at the time asked about.',
   ANCHOR_NOT_VALID_AT_TIME: 'The listed certificate the chain ends at is expired or not yet valid at the time asked about.',
   WEAK_SIGNATURE: 'A certificate is signed with an algorithm or key that is too weak (such as SHA-1 or RSA under 2048 bits).',

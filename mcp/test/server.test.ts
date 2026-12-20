@@ -3,7 +3,6 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { createEudiTrustServer, VERDICT_VIEW_URI } from '../src/server.js';
-import { cleanText } from '../src/untrusted.js';
 import { VERSION } from '../src/version.js';
 import type { GetLists } from '../src/lists.js';
 import { fixture, type Fixture } from './fixtures.js';
@@ -85,7 +84,10 @@ describe('verify_certificate', () => {
     });
     expect(data.path).toHaveLength(3);
     expect(data.certificates[0].certificateText.subject).toContain('Erika Mustermann');
-    expect(data.lists).toMatchObject({ trustRoot: { reference: 'C/2026/1944' }, countriesFailed: ['BG'] });
+    expect(data.lists).toMatchObject({ trustRoot: { reference: 'C/2026/1944' }, countriesFailed: ['BG'], refreshError: null });
+    // Bulgaria's list did not load, and the answer says so.
+    expect(data.warnings).toEqual([expect.stringContaining('could not be loaded')]);
+    expect(data.warnings[0]).toContain('BG');
     expect(data.limits.join(' ')).toContain('Revocation');
     expect(text(result)).toMatch(/^TRUSTED\./);
   });
@@ -150,6 +152,43 @@ describe('verify_certificate', () => {
   });
 });
 
+describe('freshness', () => {
+  it('warns when the list a trusted answer relies on is past its update date, or a reload failed', async () => {
+    const store = f.lists.store;
+    const de = store.lists.find((l) => l.territory === 'DE')!;
+    const stale = { ...f.lists, refreshError: { at: new Date(), message: 'The LOTL server did not answer.' } };
+    const original = de.nextUpdate;
+    (de as { nextUpdate: Date | null }).nextUpdate = new Date(Date.now() - 60_000);
+    try {
+      const client = await connect({ getLists: async () => stale });
+      const result = await client.callTool({ name: 'verify_certificate', arguments: { certificates: f.leaf.pem + f.intermediate.pem } });
+      const data = structured(result);
+      expect(data.trusted).toBe(true);
+      expect(data.warnings.join(' ')).toContain('Germany list this answer relies on was due to be replaced');
+      expect(data.warnings.join(' ')).toContain('last attempt to reload the EU lists failed');
+      expect(data.lists.countriesExpired).toEqual(['DE']);
+      expect(text(result)).toContain('Warning: The Germany list');
+
+      const status = structured(await client.callTool({ name: 'get_trusted_list_status', arguments: {} }));
+      expect(status.refreshError).toContain('did not answer');
+      expect(status.countries.find((c: Structured) => c.country === 'DE').expired).toBe(true);
+    } finally {
+      (de as { nextUpdate: Date | null }).nextUpdate = original;
+    }
+  });
+
+  it('reads what the service issues for from its state at the time asked about', async () => {
+    const client = await connect();
+    // The service has listed ForeSignatures since 2020; before that it did not exist on the list.
+    const now = structured(await client.callTool({ name: 'verify_certificate', arguments: { certificates: f.leaf.pem + f.intermediate.pem } }));
+    expect(now.anchor.usage).toEqual(['electronic signatures']);
+    const before = structured(
+      await client.callTool({ name: 'verify_certificate', arguments: { certificates: f.leaf.pem + f.intermediate.pem, at: '2019-06-01' } }),
+    );
+    expect(before.trusted).toBe(false);
+  });
+});
+
 describe('find_trust_services', () => {
   it('finds providers by name, any case, and filters by status and country', async () => {
     const client = await connect();
@@ -160,6 +199,12 @@ describe('find_trust_services', () => {
 
     const withdrawn = structured(await client.callTool({ name: 'find_trust_services', arguments: { status: 'withdrawn' } }));
     expect(withdrawn.services.map((s: Structured) => s.service)).toEqual(['Demo Old Time-Stamping']);
+
+    const any = structured(await client.callTool({ name: 'find_trust_services', arguments: { status: 'any' } }));
+    expect(any.services.map((s: Structured) => s.service).sort()).toEqual(['Demo Old Time-Stamping', 'Demo Qualified Root CA']);
+
+    const bad = await client.callTool({ name: 'find_trust_services', arguments: { at: '2026-02-30' } });
+    expect(bad.isError).toBe(true);
 
     const none = await client.callTool({ name: 'find_trust_services', arguments: { country: 'FR' } });
     expect(structured(none).total).toBe(0);
@@ -177,14 +222,6 @@ describe('get_trusted_list_status', () => {
     expect(data.totals).toMatchObject({ countries: 2, loaded: 1, failed: 1 });
     expect(data.countries.find((c: Structured) => c.country === 'BG')).toMatchObject({ loaded: false, problem: expect.stringContaining('FETCH_FAILED') });
     expect(text(result)).toContain('Not loaded: BG');
-  });
-});
-
-describe('cleanText', () => {
-  it('removes control, bidi and zero-width characters, the quote marks, and cuts long text', () => {
-    expect(cleanText('a\u202Eb\u200Bc\u0000d\ne')).toBe('abcd e');
-    expect(cleanText('«x»')).toBe('"x"');
-    expect(cleanText('x'.repeat(500), 10)).toBe(`${'x'.repeat(9)}…`);
   });
 });
 

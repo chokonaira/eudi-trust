@@ -50,16 +50,18 @@ jobs:
           # staged with this token. Every later version uses OIDC. Delete the secret afterwards.
           FIRST_PUBLISH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          # --ignore-scripts: everything was already checked and built above, and no package script
+          # should run while a publishing credential is in the environment.
           if npm view eudi-trust-mcp name >/dev/null 2>&1; then
-            npm stage publish --provenance --access public
+            npm stage publish --provenance --access public --ignore-scripts
           else
             test -n "$FIRST_PUBLISH_TOKEN" || { echo "eudi-trust-mcp does not exist on npm yet and no token is set for the first publish." >&2; exit 1; }
-            NODE_AUTH_TOKEN="$FIRST_PUBLISH_TOKEN" npm stage publish --provenance --access public
+            NODE_AUTH_TOKEN="$FIRST_PUBLISH_TOKEN" npm stage publish --provenance --access public --ignore-scripts
           fi
 
   registry:
     needs: npm
-    if: always() && (needs.npm.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.registry_only))
+    if: always() && (needs.npm.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.registry_only && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     timeout-minutes: 350
     permissions:
@@ -79,9 +81,14 @@ jobs:
           done
           echo "eudi-trust-mcp@$version was not approved in time; run this workflow again with registry_only once it is." >&2
           exit 1
-      - name: Install mcp-publisher
+      - name: Install mcp-publisher (pinned version, checked against its published SHA-256)
+        env:
+          PUBLISHER_VERSION: v1.8.5
+          PUBLISHER_SHA256: 2d151ac57275c9a6684d9d22b1cba81058bab195ea0a162e8fce3c6a5ec32812
         run: |
-          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+          curl -fsSL -o mcp-publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/${PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${PUBLISHER_SHA256}  mcp-publisher.tar.gz" | sha256sum -c -
+          tar xzf mcp-publisher.tar.gz mcp-publisher
           ./mcp-publisher --help >/dev/null
       - name: Authenticate to the MCP Registry
         run: ./mcp-publisher login github-oidc
