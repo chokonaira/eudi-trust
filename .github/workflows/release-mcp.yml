@@ -44,20 +44,9 @@ jobs:
           version="$(node -p "require('./package.json').version")"
           test "mcp-v$version" = "$GITHUB_REF_NAME"
           test "$(node -p "require('./server.json').version")" = "$version"
-      - name: Stage the version on npm
-        env:
-          # Used once: npm trusted publishing cannot create a package, so the very first version is
-          # staged with this token. Every later version uses OIDC. Delete the secret afterwards.
-          FIRST_PUBLISH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          # --ignore-scripts: everything was already checked and built above, and no package script
-          # should run while a publishing credential is in the environment.
-          if npm view eudi-trust-mcp name >/dev/null 2>&1; then
-            npm stage publish --provenance --access public --ignore-scripts
-          else
-            test -n "$FIRST_PUBLISH_TOKEN" || { echo "eudi-trust-mcp does not exist on npm yet and no token is set for the first publish." >&2; exit 1; }
-            NODE_AUTH_TOKEN="$FIRST_PUBLISH_TOKEN" npm stage publish --provenance --access public --ignore-scripts
-          fi
+      # npm trusts this workflow file through OpenID Connect and allows staging only; a maintainer
+      # approves each version with 2FA. --ignore-scripts: everything was checked and built above.
+      - run: npm stage publish --provenance --access public --ignore-scripts
 
   registry:
     needs: npm
