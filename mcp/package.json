@@ -1,0 +1,76 @@
+{
+  "name": "eudi-trust-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for checking certificates against the EU trusted lists (eIDAS, ETSI TS 119 612). Runs on your machine over stdio, or hosted over Streamable HTTP.",
+  "mcpName": "io.github.chokonaira/eudi-trust",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "ai-agents",
+    "eudi",
+    "eudi-wallet",
+    "eidas",
+    "trusted-list",
+    "x509",
+    "qualified-certificate",
+    "digital-identity"
+  ],
+  "homepage": "https://eudi-trust.vercel.app/docs#mcp",
+  "bugs": {
+    "url": "https://github.com/chokonaira/eudi-trust/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chokonaira/eudi-trust.git",
+    "directory": "mcp"
+  },
+  "license": "Apache-2.0",
+  "author": "Chuka Henry (https://chuka.io)",
+  "type": "module",
+  "bin": {
+    "eudi-trust-mcp": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build:view": "node scripts/build-view.mjs",
+    "build": "npm run build:view && tsup",
+    "typecheck": "npm run build:view && tsc -p .",
+    "test": "npm run build:view && vitest run",
+    "check": "npm run typecheck && npm run test && npm run build && publint",
+    "prepublishOnly": "npm run check"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.6.0",
+    "eudi-trust": "^0.2.0",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/ext-apps": "^2.2.0",
+    "@peculiar/x509": "^3.1.0",
+    "@types/node": "^22.19.0",
+    "esbuild": "^0.28.0",
+    "publint": "^0.3.25",
+    "reflect-metadata": "^0.2.2",
+    "tsup": "^9.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

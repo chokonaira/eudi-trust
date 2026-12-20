@@ -1,0 +1,36 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.chokonaira/eudi-trust",
+  "title": "eudi-trust",
+  "description": "Checks certificates against the EU trusted lists (eIDAS), starting from the Official Journal.",
+  "repository": {
+    "url": "https://github.com/chokonaira/eudi-trust",
+    "source": "github",
+    "subfolder": "mcp"
+  },
+  "websiteUrl": "https://eudi-trust.vercel.app/docs#mcp",
+  "icons": [
+    {
+      "src": "https://eudi-trust.vercel.app/icon.svg",
+      "mimeType": "image/svg+xml"
+    }
+  ],
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "eudi-trust-mcp",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://eudi-trust.vercel.app/mcp"
+    }
+  ]
+}

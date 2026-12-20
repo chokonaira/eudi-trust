@@ -1,0 +1,89 @@
+name: Release MCP server
+
+# When a GitHub release tagged mcp-vX.Y.Z is published, run every check and stage eudi-trust-mcp
+# on npm with provenance. A maintainer approves the staged version on npmjs.com with 2FA. Once that
+# version can be installed, publish mcp/server.json to the official MCP Registry, authenticated as
+# this repository through GitHub OIDC. https://modelcontextprotocol.io/registry/github-actions
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      registry_only:
+        description: Only publish server.json to the MCP Registry (the npm version is already live)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'mcp-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: mcp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          cache: npm
+          cache-dependency-path: mcp/package-lock.json
+      - name: Use an npm with staged publishing (11.15.0 or later)
+        run: npm install --global npm@11.17.0
+      - run: npm ci
+      - run: npm run check
+      - name: Check the release tag matches package.json and server.json
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          test "mcp-v$version" = "$GITHUB_REF_NAME"
+          test "$(node -p "require('./server.json').version")" = "$version"
+      - name: Stage the version on npm
+        env:
+          # Used once: npm trusted publishing cannot create a package, so the very first version is
+          # staged with this token. Every later version uses OIDC. Delete the secret afterwards.
+          FIRST_PUBLISH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if npm view eudi-trust-mcp name >/dev/null 2>&1; then
+            npm stage publish --provenance --access public
+          else
+            test -n "$FIRST_PUBLISH_TOKEN" || { echo "eudi-trust-mcp does not exist on npm yet and no token is set for the first publish." >&2; exit 1; }
+            NODE_AUTH_TOKEN="$FIRST_PUBLISH_TOKEN" npm stage publish --provenance --access public
+          fi
+
+  registry:
+    needs: npm
+    if: always() && (needs.npm.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.registry_only))
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: mcp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Wait until the npm version is approved and installable
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          for i in $(seq 1 330); do
+            if npm view "eudi-trust-mcp@$version" version >/dev/null 2>&1; then echo "eudi-trust-mcp@$version is live"; exit 0; fi
+            sleep 60
+          done
+          echo "eudi-trust-mcp@$version was not approved in time; run this workflow again with registry_only once it is." >&2
+          exit 1
+      - name: Install mcp-publisher
+        run: |
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+          ./mcp-publisher --help >/dev/null
+      - name: Authenticate to the MCP Registry
+        run: ./mcp-publisher login github-oidc
+      - name: Publish server.json
+        run: ./mcp-publisher publish
