@@ -20,16 +20,16 @@
     "@modelcontextprotocol/server": "^2.6.0",
     "eudi-trust": "^0.2.0",
     "eudi-trust-mcp": "^0.1.0",
-    "marked": "^18.4.2",
+    "marked": "^18.4.4",
     "next": "^16.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "shiki": "^4.6.1"
+    "shiki": "^4.8.2"
   },
   "devDependencies": {
-    "@types/node": "^22.19.0",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
-    "typescript": "^5.9.3"
+    "typescript": "^7.1.2"
   }
 }
